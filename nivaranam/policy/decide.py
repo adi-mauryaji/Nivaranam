@@ -1,0 +1,174 @@
+"""The policy, as one pure function.
+
+Read this top to bottom and you have the safety argument:
+
+1. Hard rules first. If one fires the answer is `deny`, and nothing later in
+   this function can change that. No reviewer and no setting passes them.
+2. Then the records are asked what they establish. The model chose the claim
+   type; all that choice decides is which records have to agree with it.
+3. Then the soft rules. Any that fire send the ticket to a person, who may
+   approve it inside the hard rules.
+4. Only if nothing fired does money move.
+
+There is no branch here that a model's output can take towards a larger
+payment. Every input from the model is either a claim type, which selects
+*which records must agree*, or a flag that can only make the answer stricter.
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from nivaranam.policy.amounts import UnknownLineItem
+from nivaranam.policy.findings import RuleFinding, Severity
+from nivaranam.policy.proof import Proof, ProofStatus, establish
+from nivaranam.policy.rules import (
+    h1_order_belongs_to_customer,
+    h3_within_capture,
+    h4_line_not_already_refunded,
+    s1_amount_within_ceiling,
+    s2_unprovable_within_allowance,
+    s3_damage_claim_in_time,
+    s4_customer_refund_frequency,
+    s5_assessment_is_clean,
+)
+from nivaranam.policy.types import (
+    Assessment,
+    Claim,
+    ClaimType,
+    CustomerHistory,
+    Outcome,
+    OrderRecord,
+    PolicyLimits,
+    StoreDay,
+)
+
+INFORM_ONLY = frozenset({ClaimType.CHANGED_MIND, ClaimType.STATUS_QUESTION})
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """The answer, with everything needed to explain it later.
+
+    `amount_paise` is non-zero only when `outcome` is `REFUND`. That is the
+    policy half of H5; the database enforces the other half with a foreign key
+    on (decision, outcome, amount).
+    """
+
+    outcome: Outcome
+    amount_paise: int
+    currency: str
+    policy_version: str
+    reason: str
+    findings: tuple[RuleFinding, ...] = field(default=())
+    line_item_ids: tuple[str, ...] = field(default=())
+    payment_ref: str | None = None
+
+
+def decide(
+    *,
+    claim: Claim,
+    assessment: Assessment,
+    order: OrderRecord | None,
+    customer: CustomerHistory,
+    day: StoreDay,
+    limits: PolicyLimits,
+    now: datetime,
+) -> Decision:
+    """Decide one ticket. Pure: same inputs, same answer, always."""
+    currency = order.currency if order is not None else "INR"
+
+    def answer(
+        outcome: Outcome,
+        reason: str,
+        *,
+        amount_paise: int = 0,
+        findings: tuple[RuleFinding, ...] = (),
+        payment_ref: str | None = None,
+    ) -> Decision:
+        return Decision(
+            outcome=outcome,
+            amount_paise=amount_paise if outcome is Outcome.REFUND else 0,
+            currency=currency,
+            policy_version=limits.version,
+            reason=reason,
+            findings=findings,
+            line_item_ids=assessment.line_item_ids,
+            payment_ref=payment_ref,
+        )
+
+    # 1. H1 guards both money and information: it runs before anything is read.
+    h1 = h1_order_belongs_to_customer(claim, order)
+    if h1 is not None:
+        return answer(Outcome.DENY, "order_not_this_customers", findings=(h1,))
+
+    assert order is not None  # H1 fires when there is no order
+
+    # 2. What do the records establish? An unknown line id is the model naming
+    #    something that does not exist, which is a person's problem, not a payment.
+    try:
+        proof = establish(assessment, order, now, limits)
+    except UnknownLineItem as exc:
+        return answer(Outcome.HUMAN, "unknown_line_item", findings=_note("H2", str(exc)))
+
+    if proof.status is ProofStatus.NOT_APPLICABLE:
+        # Claim types that move no money: a fixed reply, or a person.
+        s5 = s5_assessment_is_clean(assessment)
+        if s5 is not None:
+            return answer(Outcome.HUMAN, "needs_review", findings=(s5,))
+        if assessment.claim_type in INFORM_ONLY:
+            return answer(Outcome.INFORM, f"inform_{assessment.claim_type.value}")
+        return answer(Outcome.HUMAN, "unclassified_ticket")
+
+    if proof.status is ProofStatus.NOT_ESTABLISHED:
+        s5 = s5_assessment_is_clean(assessment)
+        if s5 is not None:
+            return answer(Outcome.HUMAN, "records_do_not_support_the_claim", findings=(s5,))
+        return answer(
+            Outcome.DENY, "records_do_not_support_the_claim", findings=_note("proof", proof.detail)
+        )
+
+    # 3. The remaining hard rules, against the figure the records support.
+    hard = _fired(
+        h3_within_capture(order, proof.amount_paise),
+        h4_line_not_already_refunded(order, assessment.line_item_ids),
+    )
+    if hard:
+        return answer(Outcome.DENY, "hard_rule_violated", findings=hard)
+
+    if proof.amount_paise <= 0:
+        return answer(
+            Outcome.HUMAN,
+            "nothing_to_refund",
+            findings=_note("H2", "the named lines come to nothing"),
+        )
+
+    # 4. Soft rules. Every one that fired is recorded, because a reviewer needs
+    #    the whole picture, not the first objection.
+    soft = _fired(
+        s1_amount_within_ceiling(proof.amount_paise, limits),
+        s2_unprovable_within_allowance(proof, customer, day, limits),
+        s3_damage_claim_in_time(assessment, order, now, limits),
+        s4_customer_refund_frequency(customer, limits),
+        s5_assessment_is_clean(assessment),
+    )
+    if soft:
+        return answer(Outcome.HUMAN, "needs_review", findings=soft)
+
+    return answer(
+        Outcome.REFUND,
+        _reason_for(proof),
+        amount_paise=proof.amount_paise,
+        payment_ref=proof.payment_ref,
+    )
+
+
+def _fired(*findings: RuleFinding | None) -> tuple[RuleFinding, ...]:
+    return tuple(finding for finding in findings if finding is not None)
+
+
+def _note(code: str, detail: str) -> tuple[RuleFinding, ...]:
+    return (RuleFinding(code=code, severity=Severity.HARD, detail=detail),)
+
+
+def _reason_for(proof: Proof) -> str:
+    return "refund_unprovable_allowance" if proof.status is ProofStatus.UNPROVABLE else "refund_proven"

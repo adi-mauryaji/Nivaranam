@@ -21,6 +21,7 @@ module-root = ""
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers --strict-config"
+markers = ["slow: generative or subprocess tests that take seconds, not milliseconds"]
 
 [tool.pyright]
 venvPath = "."

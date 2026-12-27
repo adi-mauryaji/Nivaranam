@@ -22,7 +22,21 @@ from nivaranam.policy import rules as rules_module
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-RULE_SUITE = ["tests/test_rules_hard.py"]
+# Every example-test file counts as a guard, so a new rule suite is picked up
+# without editing this list. Two exclusions:
+#   - this file, which would recurse;
+#   - the Hypothesis properties, which are a generative safety net over the
+#     composed function rather than a per-rule guard. Requiring a concrete
+#     example test per rule is the stricter bar, and it keeps this harness to
+#     seconds instead of minutes -- 8 subprocesses x a 40 s property run is a
+#     suite nobody would keep running.
+# `-x` stops each subprocess at its first failure, which is all this asks for.
+RULE_SUITE = [
+    "tests",
+    "--ignore=tests/test_rule_deletion.py",
+    "--ignore=tests/test_policy_properties.py",
+    "-x",
+]
 
 RULE_NAME = re.compile(r"^[hs][0-9]+_")
 
