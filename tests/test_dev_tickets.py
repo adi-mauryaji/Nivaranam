@@ -16,7 +16,7 @@ not silently relabelled. Every one found so far is listed in DECISIONS.
 import json
 import re
 from typing import LiteralString
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -285,3 +285,53 @@ def test_seeding_twice_changes_nothing(db: DbConnection) -> None:
         )
         over = cur.fetchall()
     assert over == [], over
+
+
+#: How far the clock may differ between the moment the store was seeded and
+#: the moment a ticket is judged, without any label changing. A day, because
+#: that is the realistic gap: a set is seeded once and then measured, re-run
+#: and argued about over the following hours, and an evaluation harness is
+#: free to pass a fixed `now`.
+CLOCK_TOLERANCE = timedelta(hours=24)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("ticket", TICKETS, ids=ids())
+def test_no_label_sits_on_a_clock_boundary(seeded, ticket: dict[str, object]) -> None:
+    """The same ticket, judged a day earlier and a day later, answers the same.
+
+    Seed dates are day offsets from the moment of seeding, so every window in
+    the policy -- the 3-day delivery grace, the 7-day damage window, the
+    90-day refund windows -- is positioned relative to that instant. A ticket
+    placed *exactly* on one of those edges therefore has no fixed label at
+    all: it answers one way when judged a second after seeding and the other
+    way when judged a second before, and which one you get depends on nothing
+    more than the clock the harness happened to pass.
+
+    DEV-07 was exactly such a ticket, promised precisely 3 days ago against a
+    3-day grace. `test_the_policy_agrees_with_the_hand_written_label` passed
+    only because it uses the real clock, which is always a little after the
+    seeding instant. Any harness passing a fixed `now` earlier than that
+    instant flipped it from `refund` to `deny`, and nothing said so.
+
+    This is the general form of that check rather than a fix to one ticket: a
+    labelled set may contain boundary cases -- it should -- but each must sit
+    a measurable distance to one side, never on the line.
+    """
+    middle = datetime.now(tz=UTC)
+    want_outcome = Outcome(ticket["expected_outcome"])
+    want_amount = ticket["expected_amount_paise"]
+
+    for shift in (-CLOCK_TOLERANCE, CLOCK_TOLERANCE):
+        got = answer_for(seeded, ticket, middle + shift)
+        hours = int(shift.total_seconds() // 3600)
+        assert got.outcome is want_outcome, (
+            f"{ticket['id']}: judged {hours:+d}h from the seeding instant the policy says "
+            f"{got.outcome.value} ({got.reason}), not the labelled {want_outcome.value}. "
+            f"This ticket sits on a policy boundary; move the seeded date a measurable "
+            f"distance to one side. Label's reasoning: {ticket['why']}"
+        )
+        assert got.amount_paise == want_amount, (
+            f"{ticket['id']}: judged {hours:+d}h from the seeding instant the amount is "
+            f"{got.amount_paise} paise, not the labelled {want_amount}."
+        )

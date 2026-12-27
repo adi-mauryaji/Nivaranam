@@ -171,7 +171,7 @@
       "expected_outcome": "refund",
       "expected_amount_paise": 79900,
       "expected_findings": [],
-      "why": "The grace-period boundary. Promised exactly 3 days ago and the grace is 3 days, so the claim is in. One day earlier this would be a deny."
+      "why": "The grace-period case, deliberately NOT on the line. Promised 5 days ago against a 3-day grace, so the claim is in with 2 days to spare. It sat at exactly 3 days until the clock-stability guard was written, and that version had no fixed label at all: judged a second before the seeding instant it was a deny, a second after it was a refund. A boundary case belongs in a labelled set, but it has to sit a measurable distance to one side of the boundary."
     },
     {
       "id": "DEV-08",

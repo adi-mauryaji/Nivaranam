@@ -159,7 +159,7 @@
       "customer_ref": "cust-gauri",
       "status": "in_transit",
       "placed_days_ago": 9,
-      "promised_days_ago": 3,
+      "promised_days_ago": 5,
       "lines": [
         {
           "line_id": "L1",
