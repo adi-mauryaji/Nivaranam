@@ -254,6 +254,14 @@ def run_assess(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
             return _failed("model_output_invalid", f"{exc.__class__.__name__}: {exc}")
         return _retry("model_output_invalid", f"{exc.__class__.__name__}: {exc}")
 
+    # What the call cost, for M7 (requests and tokens a day) and M8 (`assess`
+    # p95). It cannot travel in `ClaimAssessment` -- that type carries what is
+    # being claimed and deliberately nothing else -- so it is read off the
+    # investigator, the same way `model_id` is, immediately after the call and
+    # on the same thread. An investigator that makes no call reports nothing
+    # and the columns stay zero, which is the honest value for `keyword_rules`.
+    tokens_in, tokens_out, latency_ms = _cost_of(deps.investigator)
+
     artifacts.save_assessment(
         conn,
         ticket.tenant_id,
@@ -265,8 +273,29 @@ def run_assess(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
         summary=assessment.summary,
         model_id=getattr(deps.investigator, "model_id", type(deps.investigator).__name__),
         prompt_version=deps.prompt_version,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        latency_ms=latency_ms,
     )
     return _done()
+
+
+def _cost_of(investigator: Any) -> tuple[int, int, int]:
+    """`(tokens_in, tokens_out, latency_ms)`, or zeros from an adapter with no call.
+
+    `getattr` rather than a method on the port: `CaseInvestigator` has one
+    method and adding a second for bookkeeping would make every fake carry it.
+    A missing `last_cost` is not a failure, it is an investigator that spent
+    nothing.
+    """
+    reader = getattr(investigator, "last_cost", None)
+    if reader is None:
+        return (0, 0, 0)
+    try:
+        tokens_in, tokens_out, latency_ms = reader()
+    except Exception:  # noqa: BLE001 - bookkeeping must never fail a paid stage
+        return (0, 0, 0)
+    return (int(tokens_in), int(tokens_out), int(latency_ms))
 
 
 # --- decide -----------------------------------------------------------------------

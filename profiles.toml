@@ -13,7 +13,13 @@ built = true
 llm = "openai_compat"
 llm_model = "gemini-3.1-flash-lite"
 llm_allows_real_data = false
-investigator = "keyword_rules"
+# The model arrives here, at step 7. Until then this profile named a gateway
+# nothing called; now the default way to run Nivaranam is the way it is meant
+# to work. The cost is that `local-free` needs GEMINI_API_KEY and refuses to
+# start without one, naming `keyword_rules` and `offline-test` as the two ways
+# to work with no key -- that refusal is the point, because the alternative is
+# a system that looks configured for a model and quietly decides by keyword.
+investigator = "single_pass"
 commerce = "seeded_postgres"
 refunds = "ledger_simulator"
 reply = "inbox_log"
@@ -26,9 +32,18 @@ bind = "127.0.0.1"
 [profiles.offline-test]
 built = true
 llm = "replay"
-llm_model = "recorded"
+# Not "recorded", which is what the blueprint's table says. A recording is
+# found by hashing the model name along with the prompt, the facts and the
+# schema, so the name here must be the name the answers were recorded under or
+# every lookup is a miss. Saying "recorded" would mean an offline profile that
+# starts cleanly and cannot answer a single ticket.
+llm_model = "gemini-3.1-flash-lite"
 llm_allows_real_data = false
-investigator = "keyword_rules"
+# The same investigator as `local-free`, against recorded answers instead of a
+# provider. That is the whole value of this profile: the model path under test
+# with no key, no network and no quota, and any difference between the two
+# profiles is the provider rather than the code.
+investigator = "single_pass"
 commerce = "seeded_postgres"
 refunds = "ledger_simulator"
 reply = "inbox_log"

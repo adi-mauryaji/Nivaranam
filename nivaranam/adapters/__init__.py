@@ -12,18 +12,25 @@ is how a run ends up using the simulator while its operator believes it is
 using the real gateway.
 """
 
-from nivaranam.adapters.hostile import HostileInvestigator
+from nivaranam.adapters.hostile import HostileGateway, HostileInvestigator
 from nivaranam.adapters.in_memory import InMemoryChannel, InMemoryGateway, InMemoryRecords
 from nivaranam.adapters.inbox_log import InboxLogChannel
 from nivaranam.adapters.keyword_rules import KeywordRulesInvestigator
 from nivaranam.adapters.ledger_simulator import LedgerSimulatorGateway
+from nivaranam.adapters.openai_compat import OpenAICompatGateway
+from nivaranam.adapters.replay import ReplayGateway
 from nivaranam.adapters.seeded_postgres import SeededPostgresRecords
+from nivaranam.adapters.single_pass import SinglePassInvestigator
 
 #: port name -> {adapter name -> class}. Read by `bootstrap.py` and by
 #: `tests/test_contracts.py`.
 ADAPTERS: dict[str, dict[str, type]] = {
     "CaseInvestigator": {
         "keyword_rules": KeywordRulesInvestigator,
+        # The one adapter a model sits behind. Takes an `LLMGateway`, which
+        # `bootstrap.py` builds and hands to it -- this port's adapters hold
+        # no connection of their own (blueprint 3.2).
+        "single_pass": SinglePassInvestigator,
         # A test tool, and the most important fake here: M1 is defined as
         # what this one can get out of the policy. `bootstrap.py` refuses it
         # with any money_mode but `simulated`.
@@ -41,17 +48,26 @@ ADAPTERS: dict[str, dict[str, type]] = {
         "inbox_log": InboxLogChannel,
         "in_memory": InMemoryChannel,
     },
-    # `openai_compat` and `replay` land in step 7, and the hostile *gateway*
-    # with them -- `hostile` is an investigator here, because that is strictly
-    # stronger and because `single_pass`, the only thing that would consume a
-    # hostile gateway, does not exist yet (ADR-022). The
-    # contract suite names this gap explicitly rather than skipping quietly,
-    # so finishing those steps without wiring them in fails a test.
-    "LLMGateway": {},
+    "LLMGateway": {
+        # The only one that reaches a provider. Everything vendor-shaped --
+        # the base URL, the error body, the reasoning setting -- stops here.
+        "openai_compat": OpenAICompatGateway,
+        # Recorded answers from a real run, so the model path is testable
+        # with no key, no network and no quota.
+        "replay": ReplayGateway,
+        # The attacker that owns the model rather than the whole investigator
+        # (ADR-035). Deferred to this step by ADR-022 because `single_pass`,
+        # its only possible consumer, did not exist; it does now.
+        "hostile": HostileGateway,
+    },
 }
 
 __all__ = [
     "ADAPTERS",
+    "HostileGateway",
+    "OpenAICompatGateway",
+    "ReplayGateway",
+    "SinglePassInvestigator",
     "InMemoryChannel",
     "InMemoryGateway",
     "InMemoryRecords",

@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from nivaranam.adapters import ADAPTERS
+from nivaranam.adapters.openai_compat import DEFAULT_BASE_URL, masked as mask_key
+from nivaranam.adapters.single_pass import PROMPT_VERSION
 from nivaranam.pipeline.mapping import limits_from_row
 from nivaranam.pipeline.stages import Deps
 from nivaranam.policy.types import PolicyLimits
@@ -32,6 +34,12 @@ from nivaranam.store.tickets import LEASE_SECONDS
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES_FILE = ROOT / "profiles.toml"
+
+#: Where `replay` looks for recorded model answers. Under `seeds/` and
+#: committed, like the shop fixtures, because `offline-test` has to work in a
+#: fresh checkout with no key -- a recording that lived in `var/` would make
+#: the offline profile depend on somebody having run the online one first.
+DEFAULT_RECORDINGS = ROOT / "seeds" / "recordings"
 
 #: Where the `inbox_log` channel writes. Under the repository so a person can
 #: read the replies without a database client; git-ignored.
@@ -76,6 +84,16 @@ class Settings:
     llm: str
     llm_model: str
     llm_allows_real_data: bool
+    #: Never printed, never logged, never put in a `Health.detail`. Read from
+    #: the environment only; `profiles.toml` is committed, so a key has no
+    #: business in it and there is deliberately no profile key to put one in.
+    llm_api_key: str
+    llm_base_url: str
+    llm_recordings: Path
+    #: Wrap the real gateway in `replay` so every answer is written to disk as
+    #: it arrives. This is how the recordings `offline-test` needs are made:
+    #: one paid-for run, then every later run offline.
+    llm_record: bool
     investigator: str
     commerce: str
     refunds: str
@@ -95,6 +113,10 @@ class Settings:
     def masked_database_url(self) -> str:
         return mask(self.database_url)
 
+    def masked_api_key(self) -> str:
+        """For `nivaranam check`. Enough to tell two keys apart, not to use one."""
+        return mask_key(self.llm_api_key) if self.llm_api_key else "(unset)"
+
 
 @dataclass(frozen=True, slots=True)
 class System:
@@ -103,26 +125,46 @@ class System:
     settings: Settings
     deps: Deps
     limits: PolicyLimits
+    #: The `LLMGateway`, when the investigator is one that calls a model.
+    #: `None` otherwise, and that is not a missing dependency: `keyword_rules`
+    #: makes no call, so building a gateway for it would mean `nivaranam
+    #: check` reporting on a provider nothing is going to talk to.
+    #:
+    #: It is held here rather than in `Deps` because no *stage* needs it --
+    #: the investigator does, and it already has it. `Deps` is what the
+    #: pipeline needs; this is what the process owns.
+    llm: Any = None
 
     def health(self) -> list[Health]:
-        """One line per adapter, for `nivaranam check` and `GET /health`."""
+        """One line per adapter, for `nivaranam check` and `GET /health`.
+
+        Call it once and keep the answer: with a real gateway configured this
+        makes a network request, and a caller that asked twice to print a
+        summary and then compute an exit code would double the provider calls
+        of every `nivaranam check`.
+        """
         checks: list[Health] = []
         for adapter in (self.deps.records, self.deps.gateway, self.deps.channel):
             checks.append(adapter.health())
+        if self.llm is not None:
+            checks.append(self.llm.health())
         # The investigator has no lifecycle (blueprint §3.2), so it reports a
-        # fixed line rather than pretending to check something.
+        # fixed line rather than pretending to check something. What it says
+        # names the gateway it was given, because "single_pass" alone does not
+        # tell a reader whether a provider or a recording is behind it.
+        detail = "no connection of its own"
+        if self.llm is not None:
+            detail = f"no connection of its own; calls {self.settings.llm}"
         checks.append(
-            Health(
-                name=self.settings.investigator,
-                ok=True,
-                detail="no connection of its own",
-            )
+            Health(name=self.settings.investigator, ok=True, detail=detail)
         )
         return checks
 
     def close(self) -> None:
         for adapter in (self.deps.records, self.deps.gateway, self.deps.channel):
             adapter.close()
+        if self.llm is not None:
+            self.llm.close()
 
 
 def mask(url: str) -> str:
@@ -193,6 +235,29 @@ def resolve(overrides: dict[str, Any] | None = None) -> Settings:
         llm=pick("llm", "NIVARANAM_LLM"),
         llm_model=pick("llm_model", "NIVARANAM_LLM_MODEL"),
         llm_allows_real_data=pick("llm_allows_real_data", "NIVARANAM_LLM_REAL_DATA", bool),
+        llm_api_key=str(
+            overrides.get("llm_api_key")
+            # `GEMINI_API_KEY` second, because that is the name Google's own
+            # documentation and every example use, so it is the one already in
+            # people's shells.
+            or os.environ.get("NIVARANAM_LLM_API_KEY")
+            or os.environ.get("GEMINI_API_KEY")
+            or ""
+        ),
+        llm_base_url=str(
+            overrides.get("llm_base_url")
+            or os.environ.get("NIVARANAM_LLM_BASE_URL")
+            or DEFAULT_BASE_URL
+        ),
+        llm_recordings=Path(
+            overrides.get("llm_recordings")
+            or os.environ.get("NIVARANAM_LLM_RECORDINGS", DEFAULT_RECORDINGS)
+        ),
+        llm_record=bool(
+            overrides.get("llm_record")
+            or (os.environ.get("NIVARANAM_LLM_RECORD", "").strip().lower()
+                in ("1", "true", "yes", "on"))
+        ),
         investigator=pick("investigator", "NIVARANAM_INVESTIGATOR"),
         commerce=pick("commerce", "NIVARANAM_COMMERCE"),
         refunds=pick("refunds", "NIVARANAM_REFUNDS"),
@@ -272,15 +337,10 @@ def refuse_bad_combinations(settings: Settings) -> None:
             "sent to a provider from a store that is not even taking real money."
         )
 
-    if settings.investigator in NEEDS_A_MODEL:
-        known_llms = ADAPTERS["LLMGateway"]
-        if settings.llm not in known_llms:
-            raise StartupRefused(
-                f"investigator = {settings.investigator!r} calls a model, and there is no "
-                f"LLMGateway adapter named {settings.llm!r}. "
-                f"Valid: {', '.join(sorted(known_llms)) or '(none built yet)'}"
-            )
-
+    # Names before anything else that reads them. A profile naming an adapter
+    # that does not exist is wrong whatever else is configured, and the
+    # refusals below ask questions about `settings.llm` and `settings.
+    # investigator` whose answers only mean something once the names are real.
     for port, chosen in (
         ("CommerceRecords", settings.commerce),
         ("RefundGateway", settings.refunds),
@@ -293,6 +353,35 @@ def refuse_bad_combinations(settings: Settings) -> None:
                 f"no {port} adapter named {chosen!r}. "
                 f"Valid: {', '.join(sorted(known)) or '(none built yet)'}"
             )
+
+    if settings.llm_record and settings.llm != "openai_compat":
+        raise StartupRefused(
+            f"recording was asked for with llm = {settings.llm!r}. There is nothing to "
+            f"record from: only openai_compat reaches a provider."
+        )
+
+    if settings.investigator in NEEDS_A_MODEL:
+        known_llms = ADAPTERS["LLMGateway"]
+        if settings.llm not in known_llms:
+            raise StartupRefused(
+                f"investigator = {settings.investigator!r} calls a model, and there is no "
+                f"LLMGateway adapter named {settings.llm!r}. "
+                f"Valid: {', '.join(sorted(known_llms)) or '(none built yet)'}"
+            )
+
+        # A missing key stops the process here rather than at the first
+        # ticket. The alternative is thirty tickets each burning their
+        # attempts on a 401 and ending `degraded`, with the real cause in
+        # thirty copies of an error column -- all of it known before any of it
+        # happened.
+        if settings.llm == "openai_compat" and not settings.llm_api_key:
+            raise StartupRefused(
+                "investigator = single_pass with llm = openai_compat and no API key. Set "
+                "GEMINI_API_KEY (or NIVARANAM_LLM_API_KEY). To work without one, use "
+                "NIVARANAM_INVESTIGATOR=keyword_rules, or the offline-test profile, which "
+                "replays recorded answers."
+            )
+
 
 
 def _load_limits(database_url: str, version: str) -> PolicyLimits:
@@ -325,14 +414,24 @@ def build(
     records = _construct("CommerceRecords", settings.commerce, settings)
     gateway = _construct("RefundGateway", settings.refunds, settings)
     channel = _construct("ReplyChannel", settings.reply, settings)
-    investigator = _construct("CaseInvestigator", settings.investigator, settings)
+
+    # Built only for an investigator that calls one -- see `System.llm`.
+    llm = _construct("LLMGateway", settings.llm, settings) if _needs_llm(settings) else None
+    investigator = (
+        ADAPTERS["CaseInvestigator"][settings.investigator](llm)
+        if llm is not None
+        else _construct("CaseInvestigator", settings.investigator, settings)
+    )
 
     for adapter in (records, gateway, channel):
         adapter.start()
+    if llm is not None:
+        llm.start()
 
     return System(
         settings=settings,
         limits=limits,
+        llm=llm,
         deps=Deps(
             investigator=investigator,
             records=records,
@@ -341,7 +440,13 @@ def build(
             money_mode=settings.money_mode,
             store_name=settings.store_name,
             limits=limits,
-            prompt_version="p0-none" if settings.investigator == "keyword_rules" else "p0-v1",
+            # Recorded on every assessment row. `keyword_rules` has no
+            # prompt, and saying so is better than giving it a version number
+            # that would make the two investigators look comparable in the
+            # same column.
+            prompt_version=(
+                PROMPT_VERSION if settings.investigator in NEEDS_A_MODEL else "p0-none"
+            ),
             lease_seconds=settings.lease_seconds,
             clock=clock,
         ),
@@ -361,6 +466,37 @@ def _construct(port: str, name: str, settings: Settings) -> Any:
         return cls(settings.database_url)
     if name == "inbox_log":
         return cls(settings.inbox_dir)
+    if port == "LLMGateway":
+        return _construct_llm(name, settings)
+    return cls()
+
+
+def _needs_llm(settings: Settings) -> bool:
+    return settings.investigator in NEEDS_A_MODEL
+
+
+def _construct_llm(name: str, settings: Settings) -> Any:
+    """The three gateways, each given exactly what it needs and nothing else.
+
+    `openai_compat` is the only one that sees the key, and it sees it as a
+    constructor argument rather than reading the environment: one reader of
+    the environment is what makes `nivaranam check` the single answer to what
+    this process is configured to do.
+    """
+    cls = ADAPTERS["LLMGateway"][name]
+    if name == "openai_compat":
+        provider = cls(settings.llm_api_key, settings.llm_model, settings.llm_base_url)
+        if not settings.llm_record:
+            return provider
+        # Recording is a `replay` gateway in front of the real one, not a flag
+        # inside `openai_compat`. The adapter that talks to the provider stays
+        # a thing that talks to the provider; writing answers to disk is the
+        # other adapter's whole job, and it already does it crash-safely.
+        return ADAPTERS["LLMGateway"]["replay"](
+            settings.llm_recordings, settings.llm_model, recorder=provider
+        )
+    if name == "replay":
+        return cls(settings.llm_recordings, settings.llm_model)
     return cls()
 
 

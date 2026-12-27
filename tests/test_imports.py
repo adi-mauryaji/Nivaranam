@@ -26,7 +26,24 @@ ALLOWED: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "ports": (frozenset(), frozenset({"pydantic"})),
     "store": (frozenset({"ports"}), frozenset({"psycopg"})),
     "pipeline": (frozenset({"policy", "ports", "store"}), frozenset()),
-    "adapters": (frozenset({"ports"}), frozenset({"psycopg", "httpx", "jinja2"})),
+    # `pydantic` is a widening of the blueprint's table, recorded as ADR-038
+    # rather than left silent -- the same treatment `web/` got below.
+    #
+    # The rule's purpose is to keep **vendor** code from leaking out of this
+    # package, so that swapping a provider stays a one-line change. pydantic is
+    # not a vendor library: `ports/` is built out of it, so every adapter here
+    # already constructs pydantic models and already has it in its import
+    # graph, just without naming it.
+    #
+    # What needs it is `single_pass`, which validates a document written by a
+    # third party. The alternative is hand-written type and field checks in
+    # the exact place where a mistake lets a model's own words through to a
+    # money decision, which is the last place in this repository to prefer
+    # home-made machinery.
+    "adapters": (
+        frozenset({"ports"}),
+        frozenset({"psycopg", "httpx", "jinja2", "pydantic"}),
+    ),
     # The blueprint's table gives `web/` no third-party column at all, which
     # cannot be right for a package whose job is FastAPI routes. Extended
     # here, and recorded as an ADR rather than left as a silent widening:
@@ -39,9 +56,14 @@ ALLOWED: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     ),
 }
 
-#: `bootstrap.py` and `cli.py` are the composition root: they may import
-#: everything, which is the whole point of having them.
-COMPOSITION_ROOT = frozenset({"bootstrap.py", "cli.py", "__init__.py"})
+#: The composition root: these may import everything, which is the whole
+#: point of having them. `evaluate.py` is here because scoring a run means
+#: holding an investigator, the policy and the store at once -- it belongs to
+#: no one package, and the alternative was a sixth package that imported five
+#: others, which is a composition root with a different name.
+COMPOSITION_ROOT = frozenset(
+    {"bootstrap.py", "cli.py", "evaluate.py", "__init__.py"}
+)
 
 #: Distributions every package may use, because they are not vendor code.
 ALWAYS = frozenset({"nivaranam"})

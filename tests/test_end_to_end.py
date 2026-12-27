@@ -39,6 +39,13 @@ def system(db: DbConnection, db_url: str, tmp_path: Path):
         {
             "profile": "local-free",
             "database_url": db_url,
+            # This suite measures the pipeline, not the model: the
+            # investigator is pinned to the one that makes no call, so a
+            # failure here is never a provider's. `local-free` now names
+            # `single_pass`, so what used to be this profile's default has to
+            # be asked for.
+            "investigator": "keyword_rules",
+
             "tenant_id": TENANT,
             "store_name": "Dev Store",
             "inbox_dir": tmp_path / "inbox",

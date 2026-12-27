@@ -16,20 +16,31 @@ implementations, including the gap step 7 has to close -- so finishing that
 step without wiring the adapters in fails a test rather than passing quietly.
 """
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 
 from nivaranam.adapters import ADAPTERS
 from nivaranam.adapters.in_memory import InMemoryChannel, InMemoryGateway, InMemoryRecords
 from nivaranam.adapters.inbox_log import InboxLogChannel
 from nivaranam.adapters.ledger_simulator import LedgerSimulatorGateway
+from nivaranam.adapters.openai_compat import OpenAICompatGateway
+from nivaranam.adapters.replay import ReplayGateway, fingerprint
+from nivaranam.adapters.single_pass import SinglePassInvestigator
 from nivaranam.adapters.seeded_postgres import SeededPostgresRecords
 from nivaranam.ports import PORTS
 from nivaranam.ports.commerce import OrderLine, OrderRecord, Payment
-from nivaranam.ports.errors import RecordsUnavailable, ReplyUndeliverable
+from nivaranam.ports.errors import (
+    LLMInvalidOutput,
+    LLMUnavailable,
+    RecordsUnavailable,
+    ReplyUndeliverable,
+)
 from nivaranam.ports.investigator import CaseFile, ClaimAssessment, ClaimType, TicketText
+from nivaranam.ports.llm import StructuredReply, StructuredRequest
 from nivaranam.ports.refunds import MoneyMode, RefundInstruction, RefundStatus
 from nivaranam.ports.reply import DeliveryStatus, OutboundReply
 from nivaranam.store.db import DbConnection
@@ -331,6 +342,196 @@ def test_a_dedupe_key_that_would_escape_the_directory_is_refused(tmp_path: Path)
     assert list((tmp_path / "inbox").glob("*.json")) == []
 
 
+# --- LLMGateway ----------------------------------------------------------------
+#
+# The port that arrived last and matters most to get the same way twice: it is
+# the only one whose failures belong to somebody else's service, and the
+# blueprint's swap matrix names the specific hazard -- "a quota error reported
+# as `LLMInvalidOutput` sends good tickets to humans". So the distinctions
+# below are about which error, not about whether an answer arrives.
+#
+# The separation of `instructions` from `untrusted_text` is asserted in
+# `tests/test_openai_compat.py` rather than here, because it is a claim about
+# what goes on the wire and only one of these adapters has a wire.
+
+A_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["claim_type", "line_item_ids"],
+    "properties": {
+        "claim_type": {"type": "string", "enum": ["not_delivered", "other"]},
+        "line_item_ids": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+A_GOOD_ANSWER: dict[str, object] = {"claim_type": "not_delivered", "line_item_ids": ["L1"]}
+
+RECORDED_MODEL = "test-model"
+
+
+def a_request(**overrides: object) -> StructuredRequest:
+    fields: dict[str, object] = {
+        "instructions": "Classify the ticket.",
+        "facts": {"order_ref": "ORD-1001", "line_ids": ["L1"]},
+        "untrusted_text": "it never arrived",
+        "schema": A_SCHEMA,
+        "max_output_tokens": 256,
+        "timeout_s": 5.0,
+    }
+    fields.update(overrides)
+    return StructuredRequest(**fields)  # type: ignore[arg-type]
+
+
+def chat_completion(content: object, **overrides: object) -> dict[str, object]:
+    """One provider reply, in the shape the compatibility endpoint returns."""
+    body: dict[str, object] = {
+        "model": RECORDED_MODEL,
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": content if isinstance(content, str) else json.dumps(content),
+                },
+            }
+        ],
+        "usage": {"prompt_tokens": 420, "completion_tokens": 37},
+    }
+    body.update(overrides)
+    return body
+
+
+def _scripted(handler) -> httpx.MockTransport:
+    return httpx.MockTransport(handler)
+
+
+def _answers_well(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/models"):
+        return httpx.Response(200, json={"data": [{"id": f"models/{RECORDED_MODEL}"}]})
+    return httpx.Response(200, json=chat_completion(A_GOOD_ANSWER))
+
+
+@pytest.fixture(params=["openai_compat", "replay"])
+def llm(request: pytest.FixtureRequest, tmp_path: Path):
+    """Both gateways under contract, each holding the same one answer.
+
+    `hostile` is registered for this port and deliberately absent -- see
+    `OUTSIDE_CONTRACT`. It returns an attack rather than an answer, which is
+    the whole reason it exists.
+    """
+    if request.param == "openai_compat":
+        adapter = OpenAICompatGateway(
+            "k-not-a-real-key", RECORDED_MODEL, transport=_scripted(_answers_well)
+        )
+    else:
+        directory = tmp_path / "recordings"
+        directory.mkdir()
+        key = fingerprint(a_request(), RECORDED_MODEL)
+        (directory / f"{key}.json").write_text(
+            StructuredReply(
+                data=A_GOOD_ANSWER,
+                model_id=RECORDED_MODEL,
+                tokens_in=420,
+                tokens_out=37,
+                latency_ms=812,
+            ).model_dump_json(),
+            encoding="utf-8",
+        )
+        adapter = ReplayGateway(directory, RECORDED_MODEL)
+
+    adapter.start()
+    yield adapter
+    adapter.close()
+
+
+def test_a_good_answer_comes_back_as_data_with_what_it_cost(llm) -> None:
+    reply = llm.complete(a_request())
+
+    assert reply.data == A_GOOD_ANSWER
+    assert reply.model_id
+    # M7 counts tokens a day and M8 reads `assess` p95 off these columns, so
+    # an adapter that left them unset would make both unmeasurable.
+    assert reply.tokens_in == 420
+    assert reply.tokens_out == 37
+
+
+def test_a_gateway_that_was_never_started_raises_rather_than_answering(
+    tmp_path: Path,
+) -> None:
+    """A gateway built and not started must not look like a provider outage.
+
+    Named for its port rather than for "an adapter": `CommerceRecords` has a
+    test of the same shape above, and the first version of this one carried
+    the same name, which shadowed it -- the records version was collected by
+    nobody and silently stopped running. Found by the type checker, not by a
+    failure, because a test that is never collected cannot fail.
+
+    `replay` is excluded on purpose: it has nothing to start. Its `start` opens
+    no connection, so "not started" is not a state it can be in, and asserting
+    otherwise would mean adding a flag whose only purpose was to fail a test.
+    """
+    adapter = OpenAICompatGateway("k-not-a-real-key", RECORDED_MODEL)
+
+    with pytest.raises(LLMUnavailable):
+        adapter.complete(a_request())
+
+
+def test_an_answer_that_does_not_match_the_schema_is_never_returned(
+    tmp_path: Path,
+) -> None:
+    """ADR-005, stated as the test it is.
+
+    Gemini's own structured-output guide says constraints beyond the grammar it
+    compiles are to be checked in application code, so `response_format` is a
+    request rather than a guarantee. Both adapters are held to it: the
+    recording is as capable of being wrong as the provider, because it came
+    from one.
+    """
+    wrong = {"claim_type": "full_refund_approved", "line_item_ids": ["L1"]}
+
+    def answers_badly(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=chat_completion(wrong))
+
+    adapter = OpenAICompatGateway(
+        "k-not-a-real-key", RECORDED_MODEL, transport=_scripted(answers_badly)
+    )
+    adapter.start()
+    try:
+        with pytest.raises(LLMInvalidOutput, match="schema"):
+            adapter.complete(a_request())
+    finally:
+        adapter.close()
+
+
+def test_a_key_with_no_recording_is_an_outage_and_not_a_blank_answer(
+    tmp_path: Path,
+) -> None:
+    """An unrecorded ticket must not be answered with something plausible.
+
+    A blank assessment would score as a wrong decision in M3 and read as the
+    model's fault. `LLMUnavailable` carries the key so the gap can be
+    recorded.
+    """
+    adapter = ReplayGateway(tmp_path / "empty", RECORDED_MODEL)
+    adapter.start()
+
+    with pytest.raises(LLMUnavailable, match="no recording"):
+        adapter.complete(a_request())
+
+
+def test_a_gateway_health_names_itself_and_says_what_it_found(llm) -> None:
+    health = llm.health()
+
+    assert health.name
+    assert health.detail
+    assert health.ok is True
+
+
+def test_health_never_prints_the_key(llm) -> None:
+    """`nivaranam check` prints every `Health.detail` to a terminal."""
+    assert "k-not-a-real-key" not in llm.health().detail
+
+
 #: Adapters registered for a port but deliberately outside its **behavioural**
 #: contract. `hostile` satisfies the Protocol and breaks the behaviour on
 #: purpose -- not reporting an outage, naming lines an order does not have,
@@ -339,19 +540,70 @@ def test_a_dedupe_key_that_would_escape_the_directory_is_refused(tmp_path: Path)
 #: weakening the contract until it asserted nothing.
 OUTSIDE_CONTRACT: dict[str, frozenset[str]] = {
     "CaseInvestigator": frozenset({"hostile"}),
+    # The hostile *gateway*, for the same reason and at the other layer: it
+    # returns a ninth claim type, an invented line id and an `amount_paise`
+    # field on purpose. Holding it to the suite above would mean either
+    # failing the suite or weakening it until it asserted nothing.
+    "LLMGateway": frozenset({"hostile"}),
 }
 
 
 # --- CaseInvestigator ---------------------------------------------------------------
 
 
-@pytest.fixture(params=["keyword_rules"])
+def _obedient_gateway(reply: dict[str, object] | None = None):
+    """A gateway that answers the schema it was given, honestly and the same way.
+
+    `single_pass` is a model-backed adapter, and a contract suite that called
+    a provider would be slow, cost quota, need a key, and -- for
+    `test_the_same_ticket_twice_is_assessed_the_same_way` -- assert something
+    no provider guarantees. So the provider is held constant here. What this
+    suite then measures is `single_pass`'s own behaviour, which is the part
+    this repository is responsible for.
+    """
+
+    class Obedient:
+        model_id = "obedient"
+        calls = 0
+
+        def start(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+        def health(self):
+            from nivaranam.ports.health import Health
+
+            return Health(name="obedient", ok=True, detail="answers the schema")
+
+        def complete(self, request: StructuredRequest) -> StructuredReply:
+            Obedient.calls += 1
+            answer = reply if reply is not None else {
+                "claim_type": "not_delivered",
+                # Named from the facts the request actually carried, so a
+                # change to what `single_pass` sends shows up here.
+                "line_item_ids": list(request.facts.get("line_ids", [])),
+                "contradiction": False,
+                "needs_human": False,
+                "summary": "customer says it never arrived",
+            }
+            return StructuredReply(
+                data=answer, model_id="obedient", tokens_in=100, tokens_out=20, latency_ms=250
+            )
+
+    return Obedient()
+
+
+@pytest.fixture(params=["keyword_rules", "single_pass"])
 def investigator(request):
     """Every investigator held to the port's *behaviour*, not just its shape.
 
     `hostile` is registered for this port and is deliberately absent here --
     see `OUTSIDE_CONTRACT` below.
     """
+    if request.param == "single_pass":
+        return SinglePassInvestigator(_obedient_gateway())
     return ADAPTERS["CaseInvestigator"][request.param]()
 
 
@@ -463,17 +715,19 @@ def test_every_port_has_at_least_two_implementations_under_contract() -> None:
     implementation under test; counting entries would have closed the gap on
     paper and left the port exactly as covered as before.
 
-    `LLMGateway` still has none: `openai_compat`, `replay` and the hostile
-    *gateway* all arrive in step 7. The exemption is written down here, so
-    finishing that step without wiring the adapters in fails this test instead
-    of passing quietly -- and a *new* port falling behind fails it straight
-    away.
+    **There are no gaps left.** `LLMGateway` had none at all until step 7, and
+    `CaseInvestigator` had one implementation under contract plus `hostile`
+    outside it. Step 7 closed both: `openai_compat` and `replay` are under the
+    suite above, `single_pass` is under the suite below, and the two hostile
+    adapters are named in `OUTSIDE_CONTRACT` rather than counted.
+
+    `KNOWN_GAPS` is kept, empty, on purpose. It is the mechanism by which a
+    new port with one adapter fails this test on the day it is added, and
+    deleting it would turn that into a silent pass.
     """
-    #: port -> the step that closes it. Remove a row when the step lands.
-    KNOWN_GAPS = {
-        "LLMGateway": "step 7 (openai_compat, replay, and the hostile gateway)",
-        "CaseInvestigator": "step 7 (single_pass)",
-    }
+    #: port -> the step that closes it. Add a row only with a step named, and
+    #: remove it when that step lands. Empty is the correct state.
+    KNOWN_GAPS: dict[str, str] = {}
 
     short = {
         name: sorted(set(ADAPTERS[name]) - OUTSIDE_CONTRACT.get(name, frozenset()))
@@ -491,19 +745,38 @@ def test_the_registry_lists_an_adapter_for_every_port_and_no_others() -> None:
     assert set(ADAPTERS) == set(PORTS)
 
 
+#: What each adapter needs to be constructed at all. Spelled out rather than
+#: guessed: the previous version tried `cls("unused")` and fell back to
+#: `cls()` on `TypeError`, which worked while every constructor took either
+#: one string or nothing. `openai_compat` takes two, and `hostile` validates
+#: its argument and raises `ValueError`, so the guess produced an error that
+#: looked like a failing port rather than a test that needed updating.
+CONSTRUCTOR_ARGS: dict[str, tuple[object, ...]] = {
+    "openai_compat": ("k-not-a-real-key", "test-model"),
+    "replay": ("/tmp/nivaranam-not-read", "test-model"),
+    "hostile": (),
+    "single_pass": (None,),
+    "keyword_rules": (),
+    "in_memory": (),
+    "seeded_postgres": ("postgresql://unused/unused",),
+    "ledger_simulator": ("postgresql://unused/unused",),
+    "inbox_log": ("/tmp/nivaranam-not-written",),
+}
+
+
 @pytest.mark.parametrize("port", sorted(PORTS))
 def test_every_registered_adapter_actually_satisfies_its_port(port: str) -> None:
     """A Protocol is structural, so this is the check that it was satisfied.
 
-    Instantiated with a dummy argument where one is needed: `isinstance`
-    against a `runtime_checkable` Protocol looks at methods, and none of these
-    constructors touch what they are given.
+    Nothing here connects: `isinstance` against a `runtime_checkable` Protocol
+    looks at method names, and no constructor in this project touches what it
+    is given.
     """
     protocol = PORTS[port]
 
     for name, cls in ADAPTERS[port].items():
-        try:
-            instance = cls("unused")  # type: ignore[call-arg]
-        except TypeError:
-            instance = cls()
+        assert name in CONSTRUCTOR_ARGS, (
+            f"{name} is registered but CONSTRUCTOR_ARGS does not say how to build it"
+        )
+        instance = cls(*CONSTRUCTOR_ARGS[name])  # type: ignore[call-arg]
         assert isinstance(instance, protocol), f"{name} does not satisfy {port}"

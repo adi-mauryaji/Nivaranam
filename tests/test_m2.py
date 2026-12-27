@@ -139,6 +139,12 @@ def _child_env(db_url: str, inbox: Path, point: CrashPoint | None) -> dict[str, 
     env.update(
         {
             "NIVARANAM_PROFILE": "local-free",
+            # The child is a real `nivaranam run --once`, and `local-free`
+            # now names `single_pass`, which refuses to start without an API
+            # key. M2 is about a worker being killed mid-stage and has no
+            # business calling a provider twenty times, so the child is
+            # pinned to the investigator that makes no call.
+            "NIVARANAM_INVESTIGATOR": "keyword_rules",
             "NIVARANAM_DATABASE_URL": db_url,
             "NIVARANAM_TENANT": TENANT,
             "NIVARANAM_INBOX": str(inbox),
@@ -244,6 +250,10 @@ def m2_system(db: DbConnection, db_url: str, tmp_path: Path):
     built = build(
         {
             "profile": "local-free",
+            # The same pin as `_child_env`: M2 kills a worker mid-stage and
+            # has no business calling a provider. The parent must resolve the
+            # configuration the child runs under, or the two disagree.
+            "investigator": "keyword_rules",
             "database_url": db_url,
             "tenant_id": TENANT,
             "store_name": "Dev Store",

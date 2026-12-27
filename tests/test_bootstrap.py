@@ -22,7 +22,18 @@ from nivaranam.store.tickets import LEASE_SECONDS
 
 
 def settings(**overrides: object):
-    base: dict[str, object] = {"profile": "local-free", "database_url": "postgresql://x/y"}
+    """`local-free`, resolved, with a key present.
+
+    The key is in the base because `local-free` now names `single_pass`, so
+    without one every refusal below would be answered by the missing-key
+    refusal rather than the one it is testing. The tests that *are* about the
+    key pass `llm_api_key=""` to take it away again.
+    """
+    base: dict[str, object] = {
+        "profile": "local-free",
+        "database_url": "postgresql://x/y",
+        "llm_api_key": "k-not-a-real-key",
+    }
     base.update(overrides)
     return resolve(base)
 
@@ -36,7 +47,11 @@ def test_the_default_profile_is_local_free_and_pays_no_real_money() -> None:
     assert resolved.profile == "local-free"
     assert resolved.money_mode is MoneyMode.SIMULATED
     assert resolved.refunds == "ledger_simulator"
-    assert resolved.investigator == "keyword_rules"
+    # Step 7 moved this from `keyword_rules` to `single_pass`: the default
+    # profile is now the one that uses a model, which is what the blueprint's
+    # profile table always said it was.
+    assert resolved.investigator == "single_pass"
+    assert resolved.llm == "openai_compat"
     assert resolved.llm_allows_real_data is False
 
 
@@ -176,17 +191,92 @@ def test_an_unknown_adapter_names_the_valid_ones() -> None:
 
 
 def test_an_investigator_that_needs_a_model_refuses_when_none_is_built() -> None:
-    """The gap step 7 has to close, stated as a test rather than a comment.
+    """A model-backed investigator pointed at an `LLMGateway` that is not there.
 
-    `local-free` names `openai_compat` and starts fine today, because
-    `keyword_rules` never calls a model. The moment the investigator is one
-    that does, a missing adapter has to stop the process rather than fail at
-    the first ticket.
+    The gap this guarded against is closed -- three gateways are registered
+    now -- so the refusal is reached by naming one that is not, which is what
+    a typo or a half-finished adapter looks like. It still has to stop the
+    process rather than fail at the first ticket.
     """
     assert "single_pass" in NEEDS_A_MODEL
 
-    with pytest.raises(StartupRefused, match="calls a model"):
-        refuse_bad_combinations(settings(investigator="single_pass"))
+    with pytest.raises(StartupRefused, match="no LLMGateway adapter named"):
+        refuse_bad_combinations(settings(investigator="single_pass", llm="not_built_yet"))
+
+
+def test_a_model_backed_investigator_with_no_key_refuses_and_says_what_to_do() -> None:
+    """Thirty tickets must not each discover the missing key for themselves.
+
+    Without this the run starts, every ticket spends its attempts on a 401,
+    and thirty copies of the same cause end up in an error column -- all of it
+    knowable before any of it happened. The message names the variable and
+    both ways to work without one, because a refusal that does not say what to
+    do instead is a refusal someone works around.
+    """
+    with pytest.raises(StartupRefused) as raised:
+        refuse_bad_combinations(settings(llm_api_key=""))
+
+    message = str(raised.value)
+    assert "GEMINI_API_KEY" in message
+    assert "keyword_rules" in message
+    assert "offline-test" in message
+
+
+def test_an_investigator_that_makes_no_call_needs_no_key() -> None:
+    """`keyword_rules` sends nothing anywhere, so the `llm` setting is unused.
+
+    This is what keeps the whole test suite, `nivaranam check` and a fresh
+    checkout working with no key at all. It was true before step 7 for the
+    whole profile; it is now true for one investigator, and that narrowing is
+    the thing worth pinning.
+    """
+    refuse_bad_combinations(settings(investigator="keyword_rules", llm_api_key=""))
+
+
+def test_the_offline_profile_needs_no_key_either() -> None:
+    """`replay` reaches no provider, so `single_pass` behind it needs no key."""
+    resolved = resolve(
+        {"profile": "offline-test", "database_url": "postgresql://x/y", "llm_api_key": ""}
+    )
+
+    assert resolved.investigator == "single_pass"
+    assert resolved.llm == "replay"
+    refuse_bad_combinations(resolved)
+
+
+def test_recording_is_refused_where_there_is_nothing_to_record_from() -> None:
+    """`--record` against `replay` or `hostile` would write down a fake."""
+    with pytest.raises(StartupRefused, match="nothing to record"):
+        refuse_bad_combinations(
+            settings(profile="offline-test", llm_record=True, llm_api_key="")
+        )
+
+
+def test_an_api_key_is_masked_and_never_printed_whole() -> None:
+    """`nivaranam check` prints this line, so it may not be the key."""
+    resolved = settings(llm_api_key="AIzaSyTHIS-IS-NOT-A-REAL-KEY-0000")
+
+    shown = resolved.masked_api_key()
+    assert resolved.llm_api_key not in shown
+    assert shown.startswith("AIza")
+    assert settings(llm_api_key="").masked_api_key() == "(unset)"
+
+
+def test_a_key_has_no_home_in_the_committed_profiles_file() -> None:
+    """There is deliberately no profile key to put one in.
+
+    `profiles.toml` is committed. A `llm_api_key` setting there would be read
+    before anybody thought about it, and the first person to fill it in would
+    commit a credential.
+    """
+    import tomllib
+
+    document = tomllib.loads(
+        (Path(__file__).resolve().parents[1] / "profiles.toml").read_text(encoding="utf-8")
+    )
+    for name, profile in document["profiles"].items():
+        assert "llm_api_key" not in profile, f"{name} has somewhere to keep a key"
+        assert not any("key" in str(k).lower() for k in profile), name
 
 
 def test_the_profiles_file_is_the_one_the_blueprint_describes() -> None:
@@ -208,6 +298,12 @@ def test_the_profiles_file_is_the_one_the_blueprint_describes() -> None:
         "local-free",
         "offline-test",
     ]
+    # Step 7: both built profiles now run the model path, one against a
+    # provider and one against recordings. That is what makes `offline-test`
+    # worth having -- the difference between the two is the provider, not the
+    # code.
+    for name in ("local-free", "offline-test"):
+        assert profiles[name]["investigator"] == "single_pass", name
     for name, profile in profiles.items():
         if not profile["built"]:
             assert profile["still_needs"], f"{name} is not built and does not say why"

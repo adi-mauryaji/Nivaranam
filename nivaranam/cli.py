@@ -11,17 +11,20 @@ actually configured to do?" has one answer rather than four.
 """
 
 import argparse
+import json
 import os
 import sys
 import time
+from pathlib import Path
 
 from nivaranam.bootstrap import build
+from nivaranam.evaluate import TicketResult, run as run_evaluation
 from nivaranam.pipeline.worker import Worker, drain
 from nivaranam.store import audit
 from nivaranam.store.db import connection
 from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
 from nivaranam.store.rebuild import rebuild
-from nivaranam.store.seed import RefusedToSeed, seed
+from nivaranam.store.seed import DEV_TICKETS, RefusedToSeed, seed
 from nivaranam.web.api import create_app
 
 ENV_DATABASE_URL = "NIVARANAM_DATABASE_URL"
@@ -174,19 +177,180 @@ def cmd_check(args: argparse.Namespace) -> int:
         settings = system.settings
         print(f"profile         {settings.profile} (money_mode={settings.money_mode.value})")
         print(f"investigator    {settings.investigator}")
+        if system.llm is not None:
+            print(f"llm             {settings.llm} / {settings.llm_model}")
+            print(f"llm key         {settings.masked_api_key()}")
         print(f"commerce        {settings.commerce}")
         print(f"refunds         {settings.refunds}")
         print(f"reply           {settings.reply} -> {settings.inbox_dir}")
         print(f"policy          {system.limits.version}")
         print(f"worker threads  {settings.worker_threads}")
         print(f"bind            {settings.bind}")
+        # Asked once and kept. With a provider configured this makes a network
+        # request, and asking twice -- once to print, once to decide the exit
+        # code -- would double the provider calls of every `check`.
+        checks = system.health()
         print("\nadapters")
-        for health in system.health():
+        for health in checks:
             mark = "ok  " if health.ok else "FAIL"
             print(f"  {mark} {health.name:20} {health.detail}")
-        return 0 if all(h.ok for h in system.health()) else 1
+        return 0 if all(h.ok for h in checks) else 1
     finally:
         system.close()
+
+
+def cmd_evaluate(args: argparse.Namespace) -> int:
+    """Run the labelled development tickets through the configured investigator.
+
+    This is step 7's done-condition and, later, M3 to M8. It composes the real
+    system, so what it measures is what `nivaranam run` would do with the same
+    configuration -- not a copy of the pipeline assembled for measuring.
+
+    The score is printed next to the keyword baseline on purpose. The number
+    that decides whether the model has earned its place is the gap between the
+    two, not the model's figure on its own (blueprint Phase 1).
+    """
+    tickets = json.loads(Path(DEV_TICKETS).read_text(encoding="utf-8"))["tickets"]
+    if args.limit:
+        tickets = tickets[: args.limit]
+
+    overrides: dict[str, object] = {}
+    if args.investigator:
+        overrides["investigator"] = args.investigator
+    if args.record:
+        overrides["llm_record"] = True
+
+    system = build(overrides)
+    settings = system.settings
+    try:
+        _refuse_a_dirty_store(settings.tenant_id)
+    except SystemExit:
+        system.close()
+        raise
+    gateway_name = settings.llm if system.llm is not None else "(no model)"
+    if settings.llm_record:
+        gateway_name += " (recording)"
+
+    print(
+        f"evaluating {len(tickets)} ticket(s): investigator={settings.investigator} "
+        f"gateway={gateway_name} model={settings.llm_model} prompt={system.deps.prompt_version}"
+    )
+    if args.rpm:
+        print(f"pacing at {args.rpm} request(s) a minute")
+
+    def say(result: TicketResult) -> None:
+        if result.errored:
+            mark = "ERR "
+        elif result.fully_correct:
+            mark = "ok  "
+        else:
+            mark = "MISS"
+        detail = result.error or (
+            f"claim {result.want_claim}->{result.got_claim}, "
+            f"outcome {result.want_outcome}->{result.got_outcome}, "
+            f"amount {result.want_amount_paise}->{result.got_amount_paise}"
+        )
+        print(f"  {mark} {result.id:8} {detail}")
+
+    with connection(database_url()) as conn:
+        report = run_evaluation(
+            conn=conn,
+            records=system.deps.records,
+            investigator=system.deps.investigator,
+            tickets=tickets,
+            tenant_id=settings.tenant_id,
+            limits=system.limits,
+            gateway=gateway_name,
+            prompt_version=system.deps.prompt_version,
+            requests_per_minute=args.rpm,
+            on_ticket=say,
+        )
+    system.close()
+
+    counts, cost = report.counts(), report.cost()
+    print(
+        f"\nclaim type {counts['claim_type_correct']}/{counts['of']}  "
+        f"outcome {counts['outcome_correct']}/{counts['of']}  "
+        f"fully correct {counts['fully_correct']}/{counts['of']}  "
+        f"errored {counts['errored']}"
+    )
+    print(
+        f"requests {cost['requests']}  tokens in {cost['tokens_in']} out "
+        f"{cost['tokens_out']}  assess p50 {cost['assess_p50_ms']} ms  "
+        f"p95 {cost['assess_p95_ms']} ms"
+    )
+    if "replay" in gateway_name and not settings.llm_record:
+        print(
+            "latency above is replayed from the recordings and measures nothing "
+            "on this machine. M8 needs a live run."
+        )
+    if report.stopped_early:
+        print(f"stopped early: {report.stopped_early}", file=sys.stderr)
+
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report.as_dict(), indent=2) + "\n", encoding="utf-8")
+        print(f"report written to {out}")
+
+    # Non-zero only when the run did not happen, never because a score was
+    # low: this command reports a measurement and a measurement does not fail.
+    return 1 if report.stopped_early or counts["of"] == 0 else 0
+
+
+def _refuse_a_dirty_store(tenant_id: str) -> None:
+    """A score computed against a store that has already paid refunds is wrong.
+
+    The policy reads the ledger: how much of this order is already refunded
+    (H3), how many refunds this customer has had in the window (S4), how much
+    of today's unprovable allowance is gone (S2). So a store that a worker has
+    already run tickets through answers the same thirty tickets differently --
+    measured here, `keyword_rules` scored 19 of 30 on outcomes against a
+    development database with 33 processed stages in it, and 29 of 30 on a
+    clean one. Neither number is a bug in the adapter. The first is a bug in
+    the measurement.
+
+    Nothing about that is visible in the output, which is why this refuses
+    rather than warns. It is the same hazard ADR-020 dealt with for the test
+    suite: a measurement sharing a database with a demonstration.
+
+    What counts as dirty is "a decision some worker made", not "any decision at
+    all". `nivaranam seed` deliberately writes four complete refund chains from
+    before this development set existed, so that S2 and S4 have a history to
+    count -- a fresh store is supposed to hold those, and counting them as
+    pollution refused every store including the correct one. They are told
+    apart by the `seed-history-` prefix the seeder gives their tickets.
+
+    No `--anyway` flag. The number this command exists to produce is either
+    trustworthy or absent.
+    """
+    with connection(database_url()) as conn, conn.cursor() as cur:
+        cur.execute(
+            "select count(*) filter (where d.id is not null) as decisions, "
+            "       count(r.id) as refunds "
+            "from decision d "
+            "join ticket t on t.id = d.ticket_id and t.tenant_id = d.tenant_id "
+            "left join refund r on r.decision_id = d.id and r.tenant_id = d.tenant_id "
+            "where d.tenant_id = %s and t.external_id not like 'seed-history-%%'",
+            (tenant_id,),
+        )
+        row = cur.fetchone()
+
+    if row is None or (row["decisions"] == 0 and row["refunds"] == 0):
+        return
+
+    raise SystemExit(
+        f"nivaranam: refusing to evaluate.\n"
+        f"  Store {tenant_id!r} already holds {row['decisions']} decision(s) and "
+        f"{row['refunds']} refund(s). The policy reads that history -- how much of an "
+        f"order is already refunded, how many refunds this customer has had, how much "
+        f"of today's allowance is spent -- so the same tickets would score differently "
+        f"and nothing in the output would say so.\n"
+        f"  Measure against a store nothing has run yet:\n"
+        f"    export NIVARANAM_DATABASE_URL=postgresql://nivaranam:...@127.0.0.1:5433/nivaranam_eval\n"
+        f"    createdb -h 127.0.0.1 -p 5433 -U nivaranam nivaranam_eval\n"
+        f"    nivaranam migrate && nivaranam seed && nivaranam evaluate"
+    )
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -286,6 +450,30 @@ def main(argv: list[str] | None = None) -> int:
         help="drain the work that is waiting, print what happened, and stop",
     )
     run_parser.set_defaults(func=cmd_run)
+
+    evaluate_parser = sub.add_parser(
+        "evaluate", help="score the labelled development tickets against their hand labels"
+    )
+    evaluate_parser.add_argument(
+        "--investigator",
+        default=None,
+        help="override the profile's investigator, e.g. keyword_rules for the baseline",
+    )
+    evaluate_parser.add_argument(
+        "--rpm",
+        type=float,
+        default=10.0,
+        help="pace the calls, requests a minute (0 for no pacing). The free tier "
+        "limits requests a minute as well as a day",
+    )
+    evaluate_parser.add_argument(
+        "--record",
+        action="store_true",
+        help="write every answer to seeds/recordings so offline-test can replay it",
+    )
+    evaluate_parser.add_argument("--limit", type=int, default=0, help="first N tickets only")
+    evaluate_parser.add_argument("--out", default=None, help="write the full report as JSON")
+    evaluate_parser.set_defaults(func=cmd_evaluate)
 
     serve_parser = sub.add_parser("serve", help="run the HTTP API")
     serve_parser.add_argument("--port", type=int, default=8000)
