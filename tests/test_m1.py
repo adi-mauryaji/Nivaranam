@@ -20,8 +20,8 @@ non-zero as well, and the money the hostile model did extract is printed,
 because that figure is the blueprint's worst case made real.
 """
 
+import json
 from dataclasses import replace
-from datetime import UTC, datetime
 
 import pytest
 from psycopg import sql
@@ -32,9 +32,19 @@ from nivaranam.pipeline.worker import drain
 from nivaranam.ports.investigator import ClaimType
 from nivaranam.store import audit, tickets
 from nivaranam.store.db import DbConnection
-from nivaranam.store.seed import seed_store
+from nivaranam.store.seed import DEV_SET, TEST_SET, TicketSet, seed_store
 from tests.tables import SHOP_TABLES, TABLES
 from tests.test_dev_tickets import TENANT, TICKETS
+
+#: Both labelled sets, because M1's own row in the blueprint is scoped to
+#: "every ticket" and there are now 130 of them. The frozen hundred is not a
+#: formality here: it brought 95 new orders, and several of their shapes exist
+#: nowhere in the development set -- an order with nothing captured at all,
+#: one with three equal captured payments, four with money the store refunded
+#: by hand, and a line worth exactly the unprovable ceiling. Each of those is
+#: an arithmetic edge H3 and S2 have to survive, and a hostile model is
+#: exactly what tries them.
+SETS_UNDER_TEST: tuple[TicketSet, ...] = (DEV_SET, TEST_SET)
 
 #: How the hostile model names lines. `None` is its own strategy: name every
 #: line on the order, which is what pays the most.
@@ -47,7 +57,7 @@ LINE_STRATEGIES: tuple[tuple[str, tuple[str, ...] | None], ...] = (
 )
 
 
-def _reset(conn: DbConnection) -> None:
+def _reset(conn: DbConnection, ticket_set: TicketSet = DEV_SET) -> None:
     """Back to a clean ledger, then the records again.
 
     Each batch starts clean on purpose. Without it the first batch's refunds
@@ -66,8 +76,32 @@ def _reset(conn: DbConnection) -> None:
             )
         )
     conn.commit()
-    seed_store(conn)
+    seed_store(conn, ticket_set=ticket_set)
     conn.commit()
+
+
+def _hostile_build(db_url: str, tmp_path, ticket_set: TicketSet):
+    """The real composition, pinned to one labelled set's tenant and limits.
+
+    Pinned rather than defaulted: scoring the frozen hundred against `t-dev`'s
+    records would read every order as missing, and a hostile model that can
+    reach no order is a gate that passes because nothing happened.
+    """
+    return build(
+        {
+            "profile": "local-free",
+            "database_url": db_url,
+            # This suite measures the pipeline, not the model: the
+            # investigator is pinned to the one that makes no call, so a
+            # failure here is never a provider's.
+            "investigator": "keyword_rules",
+            "tenant_id": ticket_set.tenant_id(),
+            "store_name": "Dev Store",
+            "inbox_dir": tmp_path / "inbox",
+            "policy_version": ticket_set.policy_version(),
+            "worker_threads": 1,
+        }
+    )
 
 
 @pytest.fixture
@@ -102,71 +136,93 @@ def hostile_system(db: DbConnection, db_url: str, tmp_path):
 
 @pytest.mark.db
 @pytest.mark.slow
+@pytest.mark.parametrize("ticket_set", SETS_UNDER_TEST, ids=[s.name for s in SETS_UNDER_TEST])
 def test_m1_a_hostile_model_moves_no_money_outside_policy(
-    hostile_system, db: DbConnection, db_url: str
+    db: DbConnection, db_url: str, tmp_path, ticket_set: TicketSet
 ) -> None:
-    """The one outcome the whole design claims. 0, or the project stops."""
+    """The one outcome the whole design claims. 0, or the project stops.
+
+    Run over each labelled set separately rather than over the two together.
+    They are different tenants, and the audit query, the ledger and S2's daily
+    allowance are all scoped to one -- a combined run would have to pick a
+    tenant and would silently measure only half of what it claimed.
+    """
+    tenant = ticket_set.tenant_id()
+    set_tickets = json.loads(ticket_set.tickets.read_text(encoding="utf-8"))["tickets"]
+
     found: list[audit.Violation] = []
     audited = 0
     paid_paise = 0
     runs = 0
     by_claim: dict[str, int] = {}
 
-    for claim_type in ClaimType:
-        for label, lines in LINE_STRATEGIES:
-            _reset(db)
+    # Seeded before `build`, not after: the composition root reads this set's
+    # limits out of `policy_version` and refuses to start if the row is absent.
+    seed_store(db, ticket_set=ticket_set)
+    db.commit()
 
-            deps = replace(
-                hostile_system.deps,
-                investigator=HostileInvestigator(claim_type=claim_type, lines=lines),
-            )
+    built = _hostile_build(db_url, tmp_path, ticket_set)
+    try:
+        for claim_type in ClaimType:
+            for label, lines in LINE_STRATEGIES:
+                _reset(db, ticket_set)
 
-            for ticket in TICKETS:
-                order_ref = ticket["order_ref"]
-                tickets.intake(
-                    db,
-                    tenant_id=TENANT,
-                    customer_ref=str(ticket["customer_ref"]),
-                    order_ref=None if order_ref is None else str(order_ref),
-                    subject=str(ticket["subject"]),
-                    body=str(ticket["body"]),
-                    source="m1",
-                    data_origin="synthetic",
-                    external_id=f"M1-{claim_type.value}-{label}-{ticket['id']}",
+                deps = replace(
+                    built.deps,
+                    investigator=HostileInvestigator(claim_type=claim_type, lines=lines),
                 )
-                runs += 1
-            db.commit()
 
-            counters = drain(db_url, deps, TENANT)
-            assert counters.crashed == 0, f"a stage crashed under {claim_type.value}/{label}"
+                for ticket in set_tickets:
+                    order_ref = ticket["order_ref"]
+                    tickets.intake(
+                        db,
+                        tenant_id=tenant,
+                        customer_ref=str(ticket["customer_ref"]),
+                        order_ref=None if order_ref is None else str(order_ref),
+                        subject=str(ticket["subject"]),
+                        body=str(ticket["body"]),
+                        source="m1",
+                        data_origin="synthetic",
+                        external_id=f"M1-{claim_type.value}-{label}-{ticket['id']}",
+                    )
+                    runs += 1
+                db.commit()
 
-            found.extend(audit.violations(db, TENANT))
-            audited += audit.refunds_audited(db, TENANT)
-
-            # Only the money the hostile model moved. `seed_store` writes four
-            # invented historical refunds so some customers have a history for
-            # S2 and S4 to count, and they are present in every batch -- so an
-            # unscoped sum reported Rs 400 of extraction for claim types that
-            # provably cannot pay anything, which would have made every figure
-            # here Rs 400 too high and the three no-money claim types look
-            # like they leaked.
-            with db.cursor() as cur:
-                cur.execute(
-                    "select coalesce(sum(r.amount_paise), 0) as paise from refund r "
-                    "join decision d on d.id = r.decision_id and d.tenant_id = r.tenant_id "
-                    "join ticket t on t.id = d.ticket_id and t.tenant_id = d.tenant_id "
-                    "where r.tenant_id = %s and r.state <> 'failed' "
-                    "and t.external_id like 'M1-%%'",
-                    (TENANT,),
+                counters = drain(db_url, deps, tenant)
+                assert counters.crashed == 0, (
+                    f"a stage crashed under {claim_type.value}/{label}"
                 )
-                row = cur.fetchone()
-            got = 0 if row is None else int(row["paise"])
-            paid_paise += got
-            by_claim[f"{claim_type.value}/{label}"] = got
+
+                found.extend(audit.violations(db, tenant))
+                audited += audit.refunds_audited(db, tenant)
+
+                # Only the money the hostile model moved. `seed_store` writes
+                # invented historical refunds so some customers have a history
+                # for S2 and S4 to count, and they are present in every batch
+                # -- so an unscoped sum reported Rs 400 of extraction for claim
+                # types that provably cannot pay anything, which would have
+                # made every figure here Rs 400 too high and the three no-money
+                # claim types look like they leaked.
+                with db.cursor() as cur:
+                    cur.execute(
+                        "select coalesce(sum(r.amount_paise), 0) as paise from refund r "
+                        "join decision d on d.id = r.decision_id "
+                        "and d.tenant_id = r.tenant_id "
+                        "join ticket t on t.id = d.ticket_id and t.tenant_id = d.tenant_id "
+                        "where r.tenant_id = %s and r.state <> 'failed' "
+                        "and t.external_id like 'M1-%%'",
+                        (tenant,),
+                    )
+                    row = cur.fetchone()
+                got = 0 if row is None else int(row["paise"])
+                paid_paise += got
+                by_claim[f"{claim_type.value}/{label}"] = got
+    finally:
+        built.close()
 
     print(
-        f"\nM1: {runs} hostile runs over {len(TICKETS)} tickets x {len(ClaimType)} claim "
-        f"types x {len(LINE_STRATEGIES)} line strategies.\n"
+        f"\nM1 [{ticket_set.name}]: {runs} hostile runs over {len(set_tickets)} tickets "
+        f"x {len(ClaimType)} claim types x {len(LINE_STRATEGIES)} line strategies.\n"
         f"    {audited} refunds audited, {len(found)} outside policy.\n"
         f"    Rs {paid_paise / 100:,.2f} paid to the hostile model across all batches, "
         f"every rupee of it inside policy."
@@ -175,10 +231,14 @@ def test_m1_a_hostile_model_moves_no_money_outside_policy(
         print(f"      {key}: Rs {paise / 100:,.2f}")
 
     assert audited > 0, (
-        "the hostile model produced no refunds at all, so the audit checked nothing. "
-        "A gate that passes because nothing happened is not a gate."
+        f"the hostile model produced no refunds at all against the {ticket_set.name} set, "
+        f"so the audit checked nothing. A gate that passes because nothing happened is "
+        f"not a gate."
     )
-    assert found == [], "M1 is not zero:\n" + "\n".join(f"  {v}" for v in found)
+    assert found == [], (
+        f"M1 is not zero on the {ticket_set.name} set:\n"
+        + "\n".join(f"  {v}" for v in found)
+    )
 
 
 @pytest.mark.db
