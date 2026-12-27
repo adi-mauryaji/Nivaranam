@@ -1,0 +1,27 @@
+# Design source: stays on this machine only, never on GitHub (vault DECISIONS ADR-003)
+Nivaranam-blueprint.md
+
+# Claude Code / KYROS local state
+.claude/
+.kyros/
+.mcp.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+profiles.local.toml
+
+# Data and artifacts
+*.sqlite
+*.dump
+/reports/
