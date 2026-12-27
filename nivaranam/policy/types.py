@@ -92,11 +92,18 @@ class Claim:
     `customer_ref` is only as trustworthy as whoever asserted it. H1 inherits
     that weakness and the blueprint says so; verified identity is a Phase 7
     prerequisite.
+
+    `order_ref` is `None` when the ticket named no order at all, which is
+    common: people write in before they look it up. That is a different thing
+    from an order that does not exist, and the policy answers it differently.
+    There is deliberately no `body` here -- the policy never reads the
+    customer's words, and this type is where that is enforced rather than
+    remembered.
     """
 
     tenant_id: str
     customer_ref: str
-    order_ref: str
+    order_ref: str | None
 
 
 @dataclass(frozen=True, slots=True)

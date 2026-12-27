@@ -99,6 +99,17 @@ def decide(
     # 1. H1 guards both money and information: it runs before anything is read.
     h1 = h1_order_belongs_to_customer(claim, order)
     if h1 is not None:
+        # A ticket that named no order at all is usually someone who wrote in
+        # before looking it up, not someone claiming another person's order.
+        # Both are denied their money -- H1 is hard either way -- but only one
+        # of them deserves to be told no. Found by hand-labelling DEV-28.
+        #
+        # This does not read the model's `needs_human` flag on purpose: it
+        # depends only on whether the ticket carried an order reference, so
+        # there is nothing here for injected text to reach. The cost is
+        # reviewer time, never money.
+        if claim.order_ref is None:
+            return answer(Outcome.HUMAN, "no_order_named", findings=(h1,))
         return answer(Outcome.DENY, "order_not_this_customers", findings=(h1,))
 
     assert order is not None  # H1 fires when there is no order
@@ -118,6 +129,12 @@ def decide(
         if assessment.claim_type in INFORM_ONLY:
             return answer(Outcome.INFORM, f"inform_{assessment.claim_type.value}")
         return answer(Outcome.HUMAN, "unclassified_ticket")
+
+    if proof.status is ProofStatus.NEEDS_HUMAN:
+        # The records show a problem they cannot size. No rule fired and no
+        # rule needs to: there is simply no figure for code to pay.
+        return answer(Outcome.HUMAN, "records_show_a_problem_without_an_amount",
+                      findings=_note("proof", proof.detail))
 
     if proof.status is ProofStatus.NOT_ESTABLISHED:
         s5 = s5_assessment_is_clean(assessment)

@@ -24,6 +24,12 @@ class ProofStatus(Enum):
     NOT_ESTABLISHED = "not_established"
     UNPROVABLE = "unprovable"
     NOT_APPLICABLE = "not_applicable"
+    #: The records agree something is wrong but do not say by how much. This
+    #: is NOT the same as `NOT_ESTABLISHED`, which means the records refute
+    #: the claim: that ends in a denial, and this must not. Found by
+    #: hand-labelling DEV-18, where a customer charged three times was being
+    #: auto-denied, the worst answer available.
+    NEEDS_HUMAN = "needs_human"
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,11 +113,26 @@ def _duplicate_charge(order: OrderRecord) -> Proof:
     """Exactly two captured payments of equal size, as the blueprint states it.
 
     Two captured payments of *different* amounts are far more likely a part
-    payment than a duplicate, and three or more leave no obvious "extra", so
-    neither is established here. Code does not guess which payment to return;
-    a human decides.
+    payment than a duplicate, so that is not established. Code does not guess
+    which payment to return.
+
+    Three or more equal captured payments are a different thing again. The
+    records plainly show a problem -- nobody pays three times on purpose --
+    but they do not say whether one, two or all three were the mistake, so
+    there is no figure to pay. That is `NEEDS_HUMAN`, not `NOT_ESTABLISHED`:
+    denying a customer who really was charged three times would be the worst
+    answer this function can give.
     """
     captured = [payment for payment in order.payments if payment.captured]
+
+    if len(captured) > 2:
+        return Proof(
+            status=ProofStatus.NEEDS_HUMAN,
+            detail=(
+                f"{len(captured)} captured payments on this order. Something is wrong, "
+                f"but the records do not say which of them was the mistake"
+            ),
+        )
 
     if len(captured) != 2:
         return Proof(

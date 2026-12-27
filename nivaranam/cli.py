@@ -12,6 +12,7 @@ import sys
 from nivaranam.store.db import connection
 from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
 from nivaranam.store.rebuild import rebuild
+from nivaranam.store.seed import RefusedToSeed, seed
 
 ENV_DATABASE_URL = "NIVARANAM_DATABASE_URL"
 
@@ -77,6 +78,24 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_seed(args: argparse.Namespace) -> int:
+    """Load the invented store and the 30 labelled development tickets."""
+    with connection(database_url()) as conn:
+        try:
+            report = seed(conn)
+        except RefusedToSeed as exc:
+            print(f"refused to seed: {exc}", file=sys.stderr)
+            return 1
+        conn.commit()
+
+    print(f"tenant            {report.tenant_id}")
+    print(f"orders            {report.orders}")
+    print(f"tickets           {report.tickets}")
+    print(f"history refunds   {report.history_refunds}")
+    print("\nSafe to run again: every insert is on-conflict-do-nothing.")
+    return 0
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """What is this system actually configured to do?"""
     url = database_url()
@@ -113,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
         help="change nothing; exit non-zero if any counter disagrees with its source rows",
     )
     rebuild_parser.set_defaults(func=cmd_rebuild)
+
+    sub.add_parser(
+        "seed", help="load the development store and the 30 labelled tickets"
+    ).set_defaults(func=cmd_seed)
 
     sub.add_parser("check", help="print the resolved configuration").set_defaults(func=cmd_check)
 

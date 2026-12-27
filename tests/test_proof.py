@@ -107,6 +107,8 @@ def test_duplicate_charge_ignores_an_uncaptured_payment() -> None:
         ),
     )
 
+    # One captured payment, so nothing extra ever left the account. The
+    # records settle this one, which is why it is a denial and not a person.
     assert establish(says(ClaimType.DUPLICATE_CHARGE), record, NOW, LIMITS).status is (
         ProofStatus.NOT_ESTABLISHED
     )
@@ -136,9 +138,12 @@ def test_three_captured_payments_are_left_to_a_human() -> None:
         ),
     )
 
-    assert establish(says(ClaimType.DUPLICATE_CHARGE), record, NOW, LIMITS).status is (
-        ProofStatus.NOT_ESTABLISHED
-    )
+    # This test's name said "left to a human" from the day it was written and
+    # its assertion said NOT_ESTABLISHED, which ends in a denial. The name was
+    # right, and hand-labelling DEV-18 is what made the gap visible.
+    proof = establish(says(ClaimType.DUPLICATE_CHARGE), record, NOW, LIMITS)
+    assert proof.status is ProofStatus.NEEDS_HUMAN
+    assert proof.amount_paise == 0, "code must not guess which of the three to return"
 
 
 # --- cancelled_not_refunded ---------------------------------------------------

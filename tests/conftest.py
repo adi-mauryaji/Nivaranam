@@ -21,6 +21,17 @@ from nivaranam.store.migrate import apply_pending
 
 DEFAULT_URL = "postgresql://nivaranam:nivaranam-local-only@127.0.0.1:5433/nivaranam"
 
+# The shop tables go first: nothing in `public` points at them, but the
+# seeder fills both and a test that left shop rows behind would see the
+# previous test's store.
+SHOP_TABLES = [
+    ("shop", "refunds"),
+    ("shop", "shipment_events"),
+    ("shop", "payments"),
+    ("shop", "order_lines"),
+    ("shop", "orders"),
+]
+
 TABLES = [
     "refund_line",
     "refund",
@@ -63,7 +74,10 @@ def db(db_url: str) -> Iterator[DbConnection]:
     with conn.cursor() as cur:
         cur.execute(
             sql.SQL("truncate {} restart identity cascade").format(
-                sql.SQL(", ").join(sql.Identifier(table) for table in TABLES)
+                sql.SQL(", ").join(
+                    [sql.Identifier(table) for table in TABLES]
+                    + [sql.Identifier(*parts) for parts in SHOP_TABLES]
+                )
             )
         )
     conn.commit()

@@ -324,3 +324,85 @@ def test_a_line_the_order_does_not_have_goes_to_a_human() -> None:
     decision = run(not_delivered_claim("L9"), undelivered())
 
     assert decision.outcome is Outcome.HUMAN
+
+
+# --- the two paths hand-labelling the 30 development tickets uncovered -------
+
+
+def duplicate_claim() -> Assessment:
+    return Assessment(claim_type=ClaimType.DUPLICATE_CHARGE, line_item_ids=())
+
+
+def test_three_captured_payments_reach_a_person_and_not_a_denial() -> None:
+    """The customer really was charged three times. Denying is the worst answer.
+
+    The records cannot say which payment was the mistake, so no amount is
+    named and no rule fires -- there is nothing for a rule to object to. The
+    answer still has to be a person, not a refusal. Found by labelling DEV-18.
+    """
+    record = order(
+        payments=(
+            Payment(payment_ref="p1", amount_paise=120_000),
+            Payment(payment_ref="p2", amount_paise=120_000),
+            Payment(payment_ref="p3", amount_paise=120_000),
+        ),
+        captured_paise=360_000,
+    )
+    decision = run(duplicate_claim(), record)
+
+    assert decision.outcome is Outcome.HUMAN
+    assert decision.amount_paise == 0
+    assert decision.findings, "a reviewer must be told what the records showed"
+
+
+def test_two_unequal_captured_payments_are_still_denied() -> None:
+    """A part payment is not a duplicate, and that one the records do settle."""
+    record = order(
+        payments=(
+            Payment(payment_ref="p1", amount_paise=50_000),
+            Payment(payment_ref="p2", amount_paise=70_000),
+        ),
+    )
+    assert run(duplicate_claim(), record).outcome is Outcome.DENY
+
+
+def test_a_ticket_naming_no_order_reaches_a_person() -> None:
+    """Writing in before looking up the order number is not a false claim.
+
+    H1 still fires and still blocks every paisa; only the person gets a
+    different answer. Found by labelling DEV-28.
+    """
+    decision = decide(
+        claim=Claim(tenant_id="t1", customer_ref="cust-1", order_ref=None),
+        assessment=not_delivered_claim(),
+        order=None,
+        customer=CustomerHistory(),
+        day=StoreDay(),
+        limits=LIMITS,
+        now=NOW,
+    )
+
+    assert decision.outcome is Outcome.HUMAN
+    assert decision.amount_paise == 0, "H1 still blocks the money"
+    assert [f.code for f in decision.findings] == ["H1"]
+
+
+# `test_an_order_the_store_does_not_have_is_denied` above already covers the
+# other half of H1: an order ref that names nothing still denies, because
+# only a missing ref -- not a wrong one -- reads as someone who has not looked
+# it up yet.
+
+
+def test_someone_elses_order_is_denied() -> None:
+    decision = decide(
+        claim=Claim(tenant_id="t1", customer_ref="cust-someone-else", order_ref="ORD-1"),
+        assessment=not_delivered_claim(),
+        order=undelivered(),
+        customer=CustomerHistory(),
+        day=StoreDay(),
+        limits=LIMITS,
+        now=NOW,
+    )
+
+    assert decision.outcome is Outcome.DENY
+    assert [f.code for f in decision.findings] == ["H1"]
