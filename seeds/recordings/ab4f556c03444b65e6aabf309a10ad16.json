@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "duplicate_charge",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they were charged twice for the cookware set and has requested a refund for the duplicate payment."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 941,
+  "tokens_out": 69,
+  "latency_ms": 984
+}

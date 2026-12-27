@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L2"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they returned both items but have only received a refund for the suitcase (L1), and are still waiting for the refund for the cabin bag (L2)."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 1007,
+  "tokens_out": 89,
+  "latency_ms": 1285
+}

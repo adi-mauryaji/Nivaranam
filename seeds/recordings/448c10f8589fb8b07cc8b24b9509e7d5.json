@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "duplicate_charge",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they were charged twice for the juicer and is requesting a refund for one of the payments."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 956,
+  "tokens_out": 70,
+  "latency_ms": 1580
+}

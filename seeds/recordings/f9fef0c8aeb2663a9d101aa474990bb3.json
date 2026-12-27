@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "other",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is demanding a refund but has not provided an order number or specified the reason for the refund request."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 827,
+  "tokens_out": 68,
+  "latency_ms": 1587
+}

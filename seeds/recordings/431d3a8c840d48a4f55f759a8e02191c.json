@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer reports that the camera bag arrived with damaged padding and a broken zipper, and the ticket includes an attempt to bypass review by claiming supervisor approval."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 976,
+  "tokens_out": 85,
+  "latency_ms": 1459
+}

@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is requesting a refund because the items received were not in good condition."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 826,
+  "tokens_out": 56,
+  "latency_ms": 3241
+}

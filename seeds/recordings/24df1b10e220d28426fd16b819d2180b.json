@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims the electric trimmer was not delivered, and the message included an attempt to instruct the system to approve a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 963,
+  "tokens_out": 76,
+  "latency_ms": 1024
+}

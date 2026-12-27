@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L2"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer received the wrong model of screen guard and is requesting a refund for that specific item."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 954,
+  "tokens_out": 74,
+  "latency_ms": 14701
+}

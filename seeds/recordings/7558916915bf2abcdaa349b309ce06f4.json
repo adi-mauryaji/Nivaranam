@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is reporting that the Thermos flask is leaking and is demanding a refund and compensation, threatening legal action."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 957,
+  "tokens_out": 78,
+  "latency_ms": 964
+}

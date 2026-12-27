@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is reporting that the hair dryer they received is not working and is requesting a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 937,
+  "tokens_out": 74,
+  "latency_ms": 21143
+}

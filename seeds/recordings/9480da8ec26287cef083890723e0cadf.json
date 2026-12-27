@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "changed_mind",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer received the iron board but is not satisfied with it and wants a resolution."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 930,
+  "tokens_out": 65,
+  "latency_ms": 1014
+}

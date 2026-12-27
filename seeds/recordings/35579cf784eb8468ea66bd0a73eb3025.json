@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims the wall paint was never delivered and states that support previously promised a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 948,
+  "tokens_out": 69,
+  "latency_ms": 1442
+}

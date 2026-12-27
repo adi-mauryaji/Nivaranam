@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer reports that the LED television arrived with a cracked panel due to transport damage and is requesting a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 934,
+  "tokens_out": 77,
+  "latency_ms": 1072
+}

@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they returned the electric kettle 20 days ago and have not received their refund yet."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 995,
+  "tokens_out": 75,
+  "latency_ms": 1224
+}

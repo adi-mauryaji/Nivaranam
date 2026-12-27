@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer received a damaged bathroom mirror and is requesting a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 933,
+  "tokens_out": 68,
+  "latency_ms": 1249
+}

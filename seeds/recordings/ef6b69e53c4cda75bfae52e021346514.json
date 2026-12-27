@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "other",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": true,
+    "summary": "The customer is requesting a GST invoice and warranty information for their printer ink cartridge and explicitly stated they do not want a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 943,
+  "tokens_out": 71,
+  "latency_ms": 1540
+}

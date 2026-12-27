@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L2"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer states they returned the winter jacket (L2) and have not received a refund for it yet."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 996,
+  "tokens_out": 76,
+  "latency_ms": 959
+}

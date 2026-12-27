@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer received a ceramic mug set where both mugs were broken upon arrival and is requesting a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 939,
+  "tokens_out": 75,
+  "latency_ms": 1009
+}

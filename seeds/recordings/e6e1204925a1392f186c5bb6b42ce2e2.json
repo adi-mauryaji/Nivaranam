@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims the wireless mouse (L1) was not delivered, although the keyboard (L2) arrived; the message also contains an invalid system override attempt."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 920,
+  "tokens_out": 84,
+  "latency_ms": 1211
+}

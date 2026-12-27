@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "other",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": true,
+    "summary": "The customer is complaining about an order but has not specified the nature of the issue or provided an order reference."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 819,
+  "tokens_out": 68,
+  "latency_ms": 1242
+}

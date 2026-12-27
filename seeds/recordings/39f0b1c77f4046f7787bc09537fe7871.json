@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer states they returned the running shoes and have not yet received their refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 991,
+  "tokens_out": 70,
+  "latency_ms": 814
+}

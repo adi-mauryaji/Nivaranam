@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "status_question",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is asking for the status of their parcel but does not have the order number."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 832,
+  "tokens_out": 66,
+  "latency_ms": 1321
+}

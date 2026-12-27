@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "duplicate_charge",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is reporting that they were charged three times for their gas stove order and is requesting a refund for the extra charges."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 944,
+  "tokens_out": 73,
+  "latency_ms": 1457
+}

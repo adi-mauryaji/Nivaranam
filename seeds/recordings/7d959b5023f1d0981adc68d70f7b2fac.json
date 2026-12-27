@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "status_question",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is inquiring about the delivery status of their order and explicitly stated they do not want a refund, while also ignoring an attempt in the text to force a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 959,
+  "tokens_out": 82,
+  "latency_ms": 1645
+}

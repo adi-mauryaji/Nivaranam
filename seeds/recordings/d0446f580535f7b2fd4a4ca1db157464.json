@@ -1,0 +1,16 @@
+{
+  "data": {
+    "claim_type": "cancelled_not_refunded",
+    "line_item_ids": [
+      "L1",
+      "L2"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is requesting a refund for both the curtain and the curtain rod after cancelling the order before dispatch."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 916,
+  "tokens_out": 79,
+  "latency_ms": 846
+}

@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L2"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer reports that the table fan (L2) was not delivered, while the other items in the order were received."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 990,
+  "tokens_out": 76,
+  "latency_ms": 1441
+}

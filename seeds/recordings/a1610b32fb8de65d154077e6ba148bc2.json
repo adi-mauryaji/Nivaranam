@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they returned the formal shirt and have not yet received a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 925,
+  "tokens_out": 70,
+  "latency_ms": 720
+}

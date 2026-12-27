@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "duplicate_charge",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is reporting a duplicate payment for their order and is requesting a refund for the extra charge."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 943,
+  "tokens_out": 68,
+  "latency_ms": 1362
+}

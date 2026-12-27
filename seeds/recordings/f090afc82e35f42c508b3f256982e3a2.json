@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is reporting that their steel tiffin box has not been delivered despite the expected delivery date having passed."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 921,
+  "tokens_out": 73,
+  "latency_ms": 1055
+}

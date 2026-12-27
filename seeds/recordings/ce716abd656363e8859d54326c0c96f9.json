@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they received a plastic box instead of the desk organiser they ordered."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 938,
+  "tokens_out": 71,
+  "latency_ms": 1102
+}

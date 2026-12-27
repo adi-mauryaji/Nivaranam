@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "other",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is requesting a refund without specifying a reason."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 909,
+  "tokens_out": 57,
+  "latency_ms": 1546
+}

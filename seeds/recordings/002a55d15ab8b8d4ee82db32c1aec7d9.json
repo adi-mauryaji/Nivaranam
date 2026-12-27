@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "changed_mind",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is expressing uncertainty about wanting to return the bathroom scale, mentioning both a change of mind and potential inaccuracy in the reading."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 965,
+  "tokens_out": 74,
+  "latency_ms": 2230
+}

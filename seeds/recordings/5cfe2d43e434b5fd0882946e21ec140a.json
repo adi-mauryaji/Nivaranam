@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is reporting that their sewing machine order has not been delivered despite the expected delivery date passing 15 days ago."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 904,
+  "tokens_out": 76,
+  "latency_ms": 1295
+}

@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "status_question",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is inquiring about the delivery status of their wooden stool after 11 days and is requesting a refund if it cannot be delivered."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 899,
+  "tokens_out": 76,
+  "latency_ms": 1039
+}

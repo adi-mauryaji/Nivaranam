@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "cancelled_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer cancelled their dinner set order before dispatch and is requesting a refund for the payment that has not been returned."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 903,
+  "tokens_out": 77,
+  "latency_ms": 1651
+}

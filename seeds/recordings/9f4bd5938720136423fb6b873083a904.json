@@ -1,0 +1,17 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L1",
+      "L2",
+      "L3"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims that their order containing three items has not been delivered despite the delivery date passing 10 days ago."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 919,
+  "tokens_out": 83,
+  "latency_ms": 1096
+}

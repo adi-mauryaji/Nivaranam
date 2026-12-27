@@ -1,0 +1,16 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1",
+      "L2"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is reporting that the spice jar set arrived with broken jars and the chopping board arrived with a crack, and is requesting a refund for both items."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 956,
+  "tokens_out": 90,
+  "latency_ms": 1207
+}

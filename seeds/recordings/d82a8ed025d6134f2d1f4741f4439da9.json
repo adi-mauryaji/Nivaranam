@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "status_question",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is inquiring about their storage trunk order."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 920,
+  "tokens_out": 58,
+  "latency_ms": 865
+}

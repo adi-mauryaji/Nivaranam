@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "cancelled_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer states they cancelled the air fryer order before dispatch and only received a partial refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 914,
+  "tokens_out": 72,
+  "latency_ms": 1007
+}

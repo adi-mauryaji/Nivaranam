@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer states they returned the washing machine and it was received by the warehouse, but they have not yet received their refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 987,
+  "tokens_out": 79,
+  "latency_ms": 1194
+}

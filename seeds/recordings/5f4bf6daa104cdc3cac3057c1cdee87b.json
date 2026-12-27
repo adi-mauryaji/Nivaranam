@@ -1,0 +1,16 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L1",
+      "L2"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims that the notebook pack and gel pen were not delivered, only the geometry box was received."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 962,
+  "tokens_out": 76,
+  "latency_ms": 1181
+}

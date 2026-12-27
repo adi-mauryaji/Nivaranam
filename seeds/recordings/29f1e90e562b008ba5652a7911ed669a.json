@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "cancelled_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is requesting a refund for a cancelled study table order that has not been processed after 26 days."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 895,
+  "tokens_out": 77,
+  "latency_ms": 1843
+}

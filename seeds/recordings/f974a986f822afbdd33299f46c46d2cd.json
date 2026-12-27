@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "changed_mind",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer wants to cancel their order for a bedside lamp and is requesting a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 936,
+  "tokens_out": 65,
+  "latency_ms": 1740
+}

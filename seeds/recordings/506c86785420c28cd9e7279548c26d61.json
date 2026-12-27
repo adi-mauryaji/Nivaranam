@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": true,
+    "needs_human": false,
+    "summary": "The customer claims the item was never delivered, but also states it arrived damaged and empty, which is a contradiction."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 914,
+  "tokens_out": 78,
+  "latency_ms": 1624
+}

@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they returned the treadmill mat and only received a partial refund of 500 instead of the full 900."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 993,
+  "tokens_out": 82,
+  "latency_ms": 1499
+}

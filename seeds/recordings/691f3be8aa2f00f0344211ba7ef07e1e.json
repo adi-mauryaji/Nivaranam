@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "cancelled_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they cancelled the order for the dustbin before it was dispatched and is requesting a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 949,
+  "tokens_out": 75,
+  "latency_ms": 1507
+}

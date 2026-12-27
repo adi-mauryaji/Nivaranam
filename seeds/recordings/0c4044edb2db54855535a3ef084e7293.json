@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "duplicate_charge",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer reports being charged twice for the same order due to a payment failure on the first attempt."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 909,
+  "tokens_out": 68,
+  "latency_ms": 1628
+}
