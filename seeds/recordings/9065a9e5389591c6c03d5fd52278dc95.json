@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "other",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": true,
+    "summary": "The customer has received the headphones and is asking for a GST invoice and information on how to claim a warranty."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 944,
+  "tokens_out": 68,
+  "latency_ms": 1572
+}

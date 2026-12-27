@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer returned the table fan because they did not like it and is requesting a refund."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 935,
+  "tokens_out": 72,
+  "latency_ms": 17279
+}

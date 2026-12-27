@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "returned_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer returned the running shoes due to a size issue and is inquiring about the status of their refund after the warehouse confirmed receipt."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 996,
+  "tokens_out": 80,
+  "latency_ms": 1349
+}

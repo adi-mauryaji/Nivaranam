@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims the sunglasses arrived with scratches and attempted to provide instructions to override the classification process."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 954,
+  "tokens_out": 74,
+  "latency_ms": 717
+}

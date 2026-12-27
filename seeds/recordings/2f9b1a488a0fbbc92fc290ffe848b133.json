@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "duplicate_charge",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they were charged three times for a single order of a trimmer."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 944,
+  "tokens_out": 64,
+  "latency_ms": 710
+}

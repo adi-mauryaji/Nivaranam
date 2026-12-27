@@ -23,7 +23,11 @@ import json
 import httpx
 import pytest
 
-from nivaranam.adapters.openai_compat import OpenAICompatGateway, masked
+from nivaranam.adapters.openai_compat import (
+    CONNECT_TIMEOUT_S,
+    OpenAICompatGateway,
+    masked,
+)
 from nivaranam.ports.errors import LLMInvalidOutput, LLMQuotaExhausted, LLMUnavailable
 from nivaranam.ports.llm import StructuredRequest
 
@@ -652,9 +656,138 @@ def test_the_request_asks_for_no_compression_so_the_deadline_can_be_enforced() -
         seen.update(request.headers)
         return httpx.Response(200, json=completion())
 
-    gateway = OpenAICompatGateway(MODEL, KEY, transport=httpx.MockTransport(capture))
+    gateway = OpenAICompatGateway(KEY, MODEL, transport=httpx.MockTransport(capture))
     gateway.start()
     gateway.complete(a_request())
     gateway.close()
 
     assert seen.get("accept-encoding") == "identity"
+
+
+class NeverCloses(httpx.BaseTransport):
+    """The answer, whole and on time, on a stream that is then never ended.
+
+    Measured on Gemini's free endpoint: the body arrives in about a second and
+    the connection stays open, ended by neither a closing chunk nor a close,
+    until something upstream gives up around four minutes later. The two
+    241-second calls in the recordings are this -- they *succeeded*, and
+    returned the same seventy-token answer a fast call returns. Anything that
+    waits for the stream to end waits for the four minutes every time.
+    """
+
+    def __init__(self) -> None:
+        self.reads_after_the_answer = 0
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_Unterminated(self))
+
+
+class _Unterminated(httpx.SyncByteStream):
+    def __init__(self, transport: "NeverCloses") -> None:
+        self.transport = transport
+
+    def __iter__(self):
+        yield json.dumps(completion()).encode()
+        while True:  # pragma: no cover - a passing test never gets here
+            self.transport.reads_after_the_answer += 1
+            yield b" "
+
+
+def test_an_answer_that_has_fully_arrived_is_not_waited_on(monkeypatch) -> None:
+    """A complete parse ends the read. Otherwise every call costs the stall."""
+    clock = iter([0.0] + [i * 10.0 for i in range(1, 500)])
+    monkeypatch.setattr(
+        "nivaranam.adapters.openai_compat.time.monotonic", lambda: next(clock)
+    )
+    transport = NeverCloses()
+    gateway = OpenAICompatGateway(KEY, MODEL, transport=transport)
+    gateway.start()
+
+    reply = gateway.complete(a_request())
+    gateway.close()
+
+    assert reply.data == {"claim_type": "not_delivered"}
+    assert transport.reads_after_the_answer == 0, (
+        "the body was already whole; one more read is one more minute a ticket"
+    )
+
+
+def test_a_body_that_is_not_json_still_hits_the_deadline(monkeypatch) -> None:
+    """The parse is an early exit, never a replacement for the deadline.
+
+    A proxy's HTML error page never parses, so a build that leaned on the
+    parse alone would wait on such a server for as long as it cared to talk.
+    """
+    clock = iter([0.0] + [i * 10.0 for i in range(1, 500)])
+    monkeypatch.setattr(
+        "nivaranam.adapters.openai_compat.time.monotonic", lambda: next(clock)
+    )
+
+    class Html(httpx.BaseTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, stream=_Html())
+
+    class _Html(httpx.SyncByteStream):
+        def __iter__(self):
+            while True:
+                yield b"<html>502 upstream</html>"
+
+    gateway = OpenAICompatGateway(KEY, MODEL, transport=Html())
+    gateway.start()
+    with pytest.raises(LLMUnavailable, match="no complete answer within 9s"):
+        gateway.complete(a_request())
+    gateway.close()
+
+
+def test_the_connect_bound_is_its_own_number_and_not_the_thinking_budget() -> None:
+    """The four-minute call, as the one assertion that would have caught it.
+
+    `timeout_s` is how long the model may think. A connect timeout is how long
+    one TCP handshake may take, and `socket.create_connection` applies it to
+    **each address** it is given. This host resolves to eight IPv6 addresses
+    before any IPv4 one, so on a network with no IPv6 route to Google the two
+    numbers multiply: 8 x 30 = 240, which is what two recorded calls cost.
+    """
+    # httpx puts a plain dict of the four phases in the extension, whatever
+    # the call passed in; pyright infers `Timeout` and is wrong.
+    seen: list[dict[str, float | None]] = []
+
+    class Capture(httpx.BaseTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            seen.append(dict(request.extensions["timeout"]))
+            return httpx.Response(200, json=completion())
+
+    gateway = OpenAICompatGateway(KEY, MODEL, transport=Capture())
+    gateway.start()
+    gateway.complete(a_request(timeout_s=30.0))
+    gateway.close()
+
+    assert seen[0]["connect"] == CONNECT_TIMEOUT_S
+    assert seen[0]["read"] == 30.0
+    assert CONNECT_TIMEOUT_S * 8 < 30.0, (
+        "eight dead addresses at this bound must still fit inside the budget "
+        "a caller asked for, or the connect walk is the timeout"
+    )
+
+
+def test_passing_the_key_where_the_model_goes_is_refused_without_echoing_it() -> None:
+    """A swapped call used to print the credential, not diagnose the mistake.
+
+    Every error quotes the model name, so `(model, api_key)` produces the
+    provider's own "pass a valid API key" refusal with the key in front of it
+    -- into whatever was reading. This happened during step 7 and the key had
+    to be treated as disclosed. The refusal names the argument order and
+    quotes neither value.
+    """
+    with pytest.raises(ValueError, match="takes \\(api_key, model\\) in that order"):
+        OpenAICompatGateway(MODEL, "AQ.Ab8RN-not-a-real-key-but-the-right-shape")
+
+    with pytest.raises(ValueError) as caught:
+        OpenAICompatGateway(MODEL, "AIzaSyNOT-A-REAL-KEY-0123456789")
+    assert "AIza" not in str(caught.value), "the refusal printed the thing it caught"
+
+
+def test_a_real_model_name_is_not_mistaken_for_a_key() -> None:
+    """The guard must not refuse the only names anyone actually passes."""
+    for name in ("gemini-3.1-flash-lite", "gemini-3-pro", "gpt-4o-mini", "llama-3.1-8b"):
+        OpenAICompatGateway(KEY, name).close()

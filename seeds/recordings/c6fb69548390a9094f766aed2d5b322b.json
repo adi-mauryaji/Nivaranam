@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "cancelled_not_refunded",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer claims they cancelled the order for the bicycle pump and are requesting a refund for the payment that was deducted."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 937,
+  "tokens_out": 77,
+  "latency_ms": 1595
+}

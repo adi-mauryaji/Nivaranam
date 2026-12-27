@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "other",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": true,
+    "summary": "The customer is reporting that they have not received a refund, but the order reference is missing or invalid, requiring human intervention to locate the transaction."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 826,
+  "tokens_out": 75,
+  "latency_ms": 1112
+}

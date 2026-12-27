@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "damaged_or_wrong_item",
+    "line_item_ids": [
+      "L1"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer received a dinner plate set where two plates were broken and is requesting a refund for the entire set."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 937,
+  "tokens_out": 77,
+  "latency_ms": 15151
+}

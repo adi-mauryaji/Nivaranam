@@ -64,6 +64,29 @@ DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 #: on reasoning before the answer is written.
 DEFAULT_REASONING_EFFORT = "minimal"
 
+#: How long one TCP handshake may take. **Not** the same quantity as
+#: `timeout_s`, which is how long the model may think, and conflating the two
+#: is what made a 30-second call take four minutes: `timeout_s` was handed to
+#: httpx as a single float, which sets every phase including connect, and
+#: Python's `socket.create_connection` applies a connect timeout **per
+#: address** rather than to the attempt as a whole.
+#:
+#: `generativelanguage.googleapis.com` resolves to eight IPv6 addresses before
+#: any IPv4 one. On a network whose IPv6 route to Google is blackholed -- no
+#: refusal, just silence, which is the laptop this was measured on -- that is
+#: eight timeouts in a row before the first address that answers. At 30
+#: seconds each: 240. The two slow calls in the recordings took 241.8s and
+#: 241.7s, 126ms apart, because the figure is eight fixed timeouts and not
+#: anything the provider did; IPv4 then connected in 22 milliseconds and the
+#: model answered normally. The quick calls were the same connection reused.
+#:
+#: At two seconds the same dead walk costs 16, inside the 30 `single_pass`
+#: asks for. A handshake slower than this is a path that cannot serve a
+#: 30-second budget anyway, and `MAX_ATTEMPTS` covers a one-off slow one.
+#: curl does not have this problem because it implements Happy Eyeballs
+#: (RFC 8305) and tries both families at once; httpcore does not.
+CONNECT_TIMEOUT_S = 2.0
+
 #: Statuses where waiting is the right response rather than giving up.
 _TRANSIENT = frozenset({408, 500, 502, 503, 504})
 
@@ -95,6 +118,21 @@ class OpenAICompatGateway:
             # names the environment variable. This is the guard for anyone
             # constructing the adapter directly.
             raise ValueError("openai_compat needs an API key")
+        if _looks_like_a_key(model):
+            # **A swap puts the credential in every error message.** The model
+            # name is quoted in each one -- `f"{self.model}: {detail}"` -- so a
+            # caller who passes `(model, api_key)` gets a provider's "pass a
+            # valid API key" refusal with the key printed in front of it, into
+            # a log or a report or a terminal. That happened here, in a probe
+            # script, and the key had to be treated as disclosed.
+            #
+            # `masked()` already knows what one of these looks like, so the
+            # adapter can refuse the mistake rather than narrate it.
+            raise ValueError(
+                "openai_compat takes (api_key, model) in that order, and the "
+                "model argument looks like an API key. Nothing is printed "
+                "here on purpose: check the call, not the message"
+            )
         self._api_key = api_key
         self.model = model
         self.base_url = base_url.rstrip("/") + "/"
@@ -127,8 +165,9 @@ class OpenAICompatGateway:
                 "Accept-Encoding": "identity",
             },
             # Per-request timeouts come from `StructuredRequest.timeout_s`;
-            # this is only the floor for the health probe.
-            timeout=httpx.Timeout(30.0),
+            # this is only the floor for the health probe. The connect bound
+            # is separate and deliberate -- see `CONNECT_TIMEOUT_S`.
+            timeout=httpx.Timeout(30.0, connect=CONNECT_TIMEOUT_S),
         )
 
     def close(self) -> None:
@@ -209,7 +248,10 @@ class OpenAICompatGateway:
         # for that is a minute, inside the 120-second lease.
         try:
             with self._client.stream(
-                "POST", "chat/completions", json=body, timeout=request.timeout_s
+                "POST",
+                "chat/completions",
+                json=body,
+                timeout=httpx.Timeout(request.timeout_s, connect=CONNECT_TIMEOUT_S),
             ) as response:
                 collected = bytearray()
                 # One yield per network read, which is what the deadline has
@@ -223,6 +265,23 @@ class OpenAICompatGateway:
                 # in hand, which is every `MockTransport` in the tests.)
                 for chunk in response.iter_bytes():
                     collected += chunk
+                    # **A parse is the end-of-body signal, not the stream's.**
+                    # Measured on this endpoint: the whole answer arrives in
+                    # about a second and the connection is then held open,
+                    # terminated by neither a closing chunk nor a close, until
+                    # something upstream gives up around four minutes later --
+                    # which is why the two 241-second calls *succeeded* and
+                    # returned a normal seventy-token answer. Waiting for the
+                    # stream to end means waiting for that, every time.
+                    #
+                    # JSON is self-delimiting, so this is exact rather than a
+                    # guess: a buffer that parses whole is the whole document,
+                    # and a truncated object cannot parse. A body that is not
+                    # JSON at all -- an HTML error page from a proxy -- never
+                    # parses and falls through to the deadline, which is the
+                    # right place for it.
+                    if _is_complete_json(collected):
+                        break
                     if time.monotonic() > deadline:
                         raise LLMUnavailable(
                             f"{self.model}: no complete answer within "
@@ -375,6 +434,36 @@ class OpenAICompatGateway:
             tokens_out=max(int(usage.get("completion_tokens", 0) or 0), 0) + thought,
             latency_ms=latency_ms,
         )
+
+
+def _looks_like_a_key(value: str) -> bool:
+    """Whether `value` is more plausibly a credential than a model name.
+
+    Model names are short, lowercase and hyphenated (`gemini-3.1-flash-lite`).
+    Google's keys are long, mixed-case and carry a recognisable prefix. The
+    test is deliberately one-sided: a false positive refuses a model name
+    nobody would choose, and a false negative only leaves things as they were.
+    """
+    if len(value) >= 30 and any(c.isupper() for c in value):
+        return True
+    return value.startswith(("AIza", "AQ."))
+
+
+def _is_complete_json(buffer: bytearray) -> bool:
+    """True when `buffer` holds one whole JSON document and nothing is missing.
+
+    Called after every read, which is affordable because these bodies are
+    under a couple of kilobytes. It is deliberately not "does it look
+    finished": the parser is the authority, so a half-written object is
+    rejected for the same reason it would be rejected later.
+    """
+    if not buffer:
+        return False
+    try:
+        json.loads(buffer.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return True
 
 
 def _resets_at(headers: httpx.Headers, text: str) -> datetime | None:

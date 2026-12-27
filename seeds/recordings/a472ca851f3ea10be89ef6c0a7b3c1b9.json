@@ -1,0 +1,15 @@
+{
+  "data": {
+    "claim_type": "not_delivered",
+    "line_item_ids": [
+      "L2"
+    ],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer reports that the LED bulb pack (L2) was not delivered, while the desk lamp (L1) was received."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 915,
+  "tokens_out": 78,
+  "latency_ms": 1020
+}

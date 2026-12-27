@@ -1,0 +1,13 @@
+{
+  "data": {
+    "claim_type": "duplicate_charge",
+    "line_item_ids": [],
+    "contradiction": false,
+    "needs_human": false,
+    "summary": "The customer is reporting that they were charged twice for the same order and is requesting a refund for the extra charge."
+  },
+  "model_id": "gemini-3.1-flash-lite",
+  "tokens_in": 953,
+  "tokens_out": 71,
+  "latency_ms": 1676
+}
