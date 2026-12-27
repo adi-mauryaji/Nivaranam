@@ -1,0 +1,150 @@
+"""The import table from the blueprint, enforced by walking the source.
+
+The table is the architecture. Without a test it is a diagram that slowly
+stops being true: one `from nivaranam.policy import ...` inside `store/` and
+the policy is no longer testable with nothing installed, which is the property
+that lets M1 be taken before anything else exists.
+
+This uses the standard `ast` module and needs no dependency, so it keeps
+working in the one environment that matters -- a checkout with nothing
+installed at all.
+"""
+
+import ast
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "nivaranam"
+
+#: Who may import whom. The value is the set of *other first-party packages*
+#: a module in that package may import, plus the third-party distributions it
+#: may import. Standard library is always allowed.
+ALLOWED: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "policy": (frozenset(), frozenset()),
+    "ports": (frozenset(), frozenset({"pydantic"})),
+    "store": (frozenset({"ports"}), frozenset({"psycopg"})),
+    "pipeline": (frozenset({"policy", "ports", "store"}), frozenset()),
+    "adapters": (frozenset({"ports"}), frozenset({"psycopg", "httpx", "jinja2"})),
+    # The blueprint's table gives `web/` no third-party column at all, which
+    # cannot be right for a package whose job is FastAPI routes. Extended
+    # here, and recorded as an ADR rather than left as a silent widening:
+    # fastapi for the routes, jinja2 for the approval page in step 8, and
+    # pydantic because a request model is a FastAPI idiom and fastapi brings
+    # pydantic anyway -- the blueprint's own dependency table says so.
+    "web": (
+        frozenset({"pipeline", "store", "ports"}),
+        frozenset({"fastapi", "jinja2", "pydantic"}),
+    ),
+}
+
+#: `bootstrap.py` and `cli.py` are the composition root: they may import
+#: everything, which is the whole point of having them.
+COMPOSITION_ROOT = frozenset({"bootstrap.py", "cli.py", "__init__.py"})
+
+#: Distributions every package may use, because they are not vendor code.
+ALWAYS = frozenset({"nivaranam"})
+
+
+def source_files() -> list[Path]:
+    return sorted(p for p in PACKAGE.rglob("*.py") if "__pycache__" not in p.parts)
+
+
+def imports_of(path: Path) -> set[tuple[str, int]]:
+    """Every top-level distribution or first-party package this file imports."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: set[tuple[str, int]] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found.add((alias.name, node.lineno))
+        elif isinstance(node, ast.ImportFrom):
+            # A relative import stays inside its own package, which the table
+            # never forbids.
+            if node.level == 0 and node.module is not None:
+                found.add((node.module, node.lineno))
+
+    return found
+
+
+def test_the_package_map_is_the_one_the_blueprint_states() -> None:
+    """Every package in the table exists, and every package is in the table."""
+    on_disk = {p.name for p in PACKAGE.iterdir() if p.is_dir() and p.name != "__pycache__"}
+    assert on_disk == set(ALLOWED), (
+        f"on disk but not in the table: {sorted(on_disk - set(ALLOWED))}; "
+        f"in the table but not on disk: {sorted(set(ALLOWED) - on_disk)}"
+    )
+
+
+@pytest.mark.parametrize("package", sorted(ALLOWED))
+def test_a_package_imports_only_what_the_table_allows(package: str) -> None:
+    first_party, third_party = ALLOWED[package]
+    broken: list[str] = []
+
+    for path in sorted((PACKAGE / package).rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        for module, line in sorted(imports_of(path)):
+            head = module.split(".")[0]
+
+            if head == "nivaranam":
+                parts = module.split(".")
+                if len(parts) < 2:
+                    continue
+                sibling = parts[1]
+                if sibling == package or sibling in first_party:
+                    continue
+                if f"{sibling}.py" in COMPOSITION_ROOT:
+                    broken.append(
+                        f"{path.relative_to(ROOT)}:{line} imports the composition root "
+                        f"({module})"
+                    )
+                    continue
+                broken.append(
+                    f"{path.relative_to(ROOT)}:{line} imports `{module}`, but {package}/ "
+                    f"may only import {sorted(first_party) or 'the standard library'}"
+                )
+                continue
+
+            if head in ALWAYS or head in third_party:
+                continue
+            if is_stdlib(head):
+                continue
+
+            broken.append(
+                f"{path.relative_to(ROOT)}:{line} imports `{module}`, but {package}/ may only "
+                f"use {sorted(third_party) or 'the standard library'}"
+            )
+
+    assert not broken, "\n" + "\n".join(broken)
+
+
+def is_stdlib(name: str) -> bool:
+    import sys
+
+    return name in sys.stdlib_module_names
+
+
+def test_the_composition_root_is_the_only_file_that_reads_the_environment() -> None:
+    """Blueprint §4: one file reads env vars and profiles. Everything else is passed in.
+
+    A second reader is how a setting ends up meaning two different things in
+    the same process -- the thing `nivaranam check` exists to make impossible.
+    """
+    offenders: list[str] = []
+
+    for path in source_files():
+        if path.name in COMPOSITION_ROOT:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for marker in ("os.environ", "os.getenv", "getenv("):
+            if marker in text:
+                line = next(
+                    i for i, l in enumerate(text.splitlines(), 1) if marker in l
+                )
+                offenders.append(f"{path.relative_to(ROOT)}:{line} reads the environment")
+                break
+
+    assert not offenders, "\n" + "\n".join(offenders)

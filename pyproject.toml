@@ -4,7 +4,17 @@ version = "0.0.0"
 description = "Resolves e-commerce refund and dispute tickets inside money limits it cannot override"
 requires-python = ">=3.14"
 dependencies = [
+    # Exact pins, as the blueprint's dependency table requires: fastapi saw 116
+    # releases in 12 months, so a range would mean a different library each
+    # time anyone syncs.
     "psycopg[binary,pool]==3.3.11",
+    "fastapi==0.168.5",
+    "uvicorn==0.58.0",
+    "jinja2==3.1.6",
+    "httpx==0.29.0",
+    # Pinned directly because `ports/` imports it directly, rather than
+    # inheriting whatever fastapi happens to resolve.
+    "pydantic==2.14.4",
 ]
 
 [project.scripts]

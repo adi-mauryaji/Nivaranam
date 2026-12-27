@@ -21,6 +21,19 @@
     "`expected_findings` lists RULE codes only (H1, S2, ...). The policy also puts explanation entries in the same list -- `proof` for the record that settled a claim, `H2` for a model that named something that does not exist -- and those are not rules, so they are not listed here. Getting this wrong produced seven false disagreements on the first run, which is itself worth keeping in the file."
   ],
   "tenant_id": "t-dev",
+  "policy": {
+    "_comment": "The limits these 30 labels were written against. They live here, not in Python, because the seeder writes them into `policy_version` and the test builds `PolicyLimits` from them -- one source, so a label and the row it assumes cannot drift apart. `store/` may not import `policy/` (the blueprint's import table), which is the other reason they are data.",
+    "version": "p0-dev",
+    "currency": "INR",
+    "auto_refund_ceiling_paise": 200000,
+    "unprovable_ceiling_paise": 50000,
+    "unprovable_daily_store_cap_paise": 500000,
+    "unprovable_window_days": 90,
+    "damage_claim_window_days": 7,
+    "customer_refund_window_days": 90,
+    "max_refunds_in_window": 3,
+    "not_delivered_grace_days": 3
+  },
   "tickets": [
     {
       "id": "DEV-01",

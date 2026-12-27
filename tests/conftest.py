@@ -6,11 +6,23 @@ CHECK constraints; a fake that had them would be PostgreSQL.
 
 If the database is not up the db tests skip with a message saying how to start
 it, rather than failing and looking like a code fault.
+
+**A different database from the one you develop against.** The tests used to
+share `nivaranam` with the CLI, and `db` truncates at setup rather than
+teardown -- on purpose, so a failure can be examined -- which means the last
+test of a run leaves its rows behind. That is harmless inside a run and not
+harmless afterwards: `nivaranam check` reported ``forced behaviour:
+t-dev=timeout`` on the development store, a row a gateway contract test had
+written, and the next `nivaranam run` parked eleven stages on a gateway that
+was pretending to time out. Nothing was wrong with the code and nothing said
+so. So tests get `nivaranam_test`, created on first use, and `pytest` can no
+longer reach into a database someone is demonstrating.
 """
 
 import os
 from collections.abc import Iterator
 from datetime import date
+from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 import pytest
@@ -19,7 +31,11 @@ from psycopg import sql
 from nivaranam.store.db import DbConnection, connect
 from nivaranam.store.migrate import apply_pending
 
-DEFAULT_URL = "postgresql://nivaranam:nivaranam-local-only@127.0.0.1:5433/nivaranam"
+#: Not `nivaranam`. Override with NIVARANAM_TEST_DATABASE_URL; deliberately
+#: not derived from NIVARANAM_DATABASE_URL, because deriving it would quietly
+#: follow that variable back onto the development database the day someone
+#: points it somewhere unexpected.
+DEFAULT_URL = "postgresql://nivaranam:nivaranam-local-only@127.0.0.1:5433/nivaranam_test"
 
 # The shop tables go first: nothing in `public` points at them, but the
 # seeder fills both and a test that left shop rows behind would see the
@@ -30,6 +46,12 @@ SHOP_TABLES = [
     ("shop", "payments"),
     ("shop", "order_lines"),
     ("shop", "orders"),
+    # The simulator's own records. Leaving these behind made a contract test
+    # find a refund a *previous* test had sent, under the same idempotency
+    # key, and report it as already settled -- which is exactly the behaviour
+    # that test was there to check, so it looked like a code fault.
+    ("gateway", "refunds"),
+    ("gateway", "behaviour"),
 ]
 
 TABLES = [
@@ -52,13 +74,30 @@ TABLES = [
 
 
 def database_url() -> str:
-    return os.environ.get("NIVARANAM_DATABASE_URL", DEFAULT_URL)
+    return os.environ.get("NIVARANAM_TEST_DATABASE_URL", DEFAULT_URL)
+
+
+def _create_database(url: str) -> None:
+    """Create the test database if it is not there yet.
+
+    Connects to `postgres` on the same server, because you cannot create a
+    database from inside the one you are creating. Autocommit because
+    `create database` refuses to run in a transaction.
+    """
+    parts = urlsplit(url)
+    name = parts.path.lstrip("/")
+    maintenance = urlunsplit(parts._replace(path="/postgres"))
+    with psycopg.connect(maintenance, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute("select 1 from pg_database where datname = %s", (name,))
+        if cur.fetchone() is None:
+            cur.execute(sql.SQL("create database {}").format(sql.Identifier(name)))
 
 
 @pytest.fixture(scope="session")
 def db_url() -> str:
     url = database_url()
     try:
+        _create_database(url)
         with connect(url) as probe:
             apply_pending(probe)
             probe.commit()

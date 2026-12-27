@@ -25,3 +25,6 @@ profiles.local.toml
 *.sqlite
 *.dump
 /reports/
+# Runtime output: the inbox_log adapter writes one JSON per reply here.
+/var/
+.hypothesis/

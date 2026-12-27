@@ -1,0 +1,65 @@
+# The profiles, as data. `bootstrap.py` is the only file that reads this.
+#
+# An explicitly set value overrides the profile; the profile supplies
+# defaults only. A profile marked `built = false` refuses to start and prints
+# its `still_needs` line, rather than running with a substitute -- a fallback
+# is how a run ends up using a simulator while its operator believes it is
+# talking to a real gateway.
+
+default = "local-free"
+
+[profiles.local-free]
+built = true
+llm = "openai_compat"
+llm_model = "gemini-3.1-flash-lite"
+llm_allows_real_data = false
+investigator = "keyword_rules"
+commerce = "seeded_postgres"
+refunds = "ledger_simulator"
+reply = "inbox_log"
+money_mode = "simulated"
+worker_threads = 4
+bind = "127.0.0.1"
+# Phase 0 has no login, so this profile may not listen on any other address.
+# Enforced in `bootstrap.py`, not here: a comment is not a control.
+
+[profiles.offline-test]
+built = true
+llm = "replay"
+llm_model = "recorded"
+llm_allows_real_data = false
+investigator = "keyword_rules"
+commerce = "seeded_postgres"
+refunds = "ledger_simulator"
+reply = "inbox_log"
+money_mode = "simulated"
+worker_threads = 1
+bind = "127.0.0.1"
+
+[profiles.sandbox-payments]
+built = false
+still_needs = "the Razorpay adapter, about 5 test payments made by hand, and the idempotency check in blueprint section 6"
+llm = "openai_compat"
+llm_model = "gemini-3.1-flash-lite"
+llm_allows_real_data = false
+investigator = "single_pass"
+commerce = "seeded_postgres"
+refunds = "razorpay"
+reply = "inbox_log"
+money_mode = "test"
+worker_threads = 4
+bind = "127.0.0.1"
+
+[profiles.live-shopify]
+built = false
+still_needs = "three adapters, a paid LLM key, row-level security, reviewer login, and hosted PostgreSQL with backups"
+llm = "openai_compat"
+llm_model = "gemini-3.1-flash-lite"
+llm_allows_real_data = true
+investigator = "single_pass"
+commerce = "shopify_admin"
+refunds = "shopify_refunds"
+reply = "smtp"
+money_mode = "live"
+worker_threads = 8
+bind = "0.0.0.0"

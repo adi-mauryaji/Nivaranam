@@ -167,20 +167,30 @@ def _daily_budget(
 
 
 # Derived purely for listing. Ordered so the first matching case wins.
-_STATUS_SQL = """
+#: `ticket.status` is derived from `ticket_stage` and cached on the ticket so
+#: a listing needs no join. This is the single definition of that derivation:
+#: the worker calls `store.tickets.refresh_status` to keep the cache fresh
+#: after every stage, and `rebuild` uses the same expression to check it. Two
+#: copies of this `case` would be two answers to "is this ticket done?", and
+#: the whole truth-vs-derived section of the blueprint exists to stop that.
+STATUS_EXPRESSION = """
+      case
+        when count(s.id) = 0 then 'pending'
+        when count(*) filter (where s.status = 'failed') > 0 then 'failed'
+        when count(*) filter (where s.status not in ('done', 'skipped')) = 0 then 'done'
+        when count(*) filter (where s.stage = 'approve' and s.status = 'pending') > 0
+             and count(*) filter (where s.stage = 'decide' and s.status = 'done') > 0
+             then 'awaiting_approval'
+        when count(*) filter (where s.status = 'running') > 0 then 'running'
+        else 'pending'
+      end
+"""
+
+_STATUS_SQL = f"""
 select t.tenant_id,
        t.id,
        t.status as stored,
-       case
-         when count(s.id) = 0 then 'pending'
-         when count(*) filter (where s.status = 'failed') > 0 then 'failed'
-         when count(*) filter (where s.status not in ('done', 'skipped')) = 0 then 'done'
-         when count(*) filter (where s.stage = 'approve' and s.status = 'pending') > 0
-              and count(*) filter (where s.stage = 'decide' and s.status = 'done') > 0
-              then 'awaiting_approval'
-         when count(*) filter (where s.status = 'running') > 0 then 'running'
-         else 'pending'
-       end as computed
+       {STATUS_EXPRESSION} as computed
 from ticket t
 left join ticket_stage s on s.tenant_id = t.tenant_id and s.ticket_id = t.id
 group by t.tenant_id, t.id, t.status

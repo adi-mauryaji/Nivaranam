@@ -19,13 +19,15 @@ to touch a tenant whose money_mode is anything else.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nivaranam.policy.types import PolicyLimits
+from psycopg import sql
+
 from nivaranam.store.db import DbConnection
+from nivaranam.store import tickets
 
 SEEDS_DIR = Path(__file__).resolve().parents[2] / "seeds"
 SHOP_ORDERS = SEEDS_DIR / "shop_orders.json"
@@ -63,27 +65,43 @@ def _at(now: datetime, days_ago: float | None) -> datetime | None:
     return now - timedelta(days=days_ago)
 
 
-def _policy_version(conn: DbConnection, limits: PolicyLimits) -> None:
-    """Write the limits the labels assume. Append-only, so never updated."""
+#: The limit columns, in the order the insert below writes them. Listed once
+#: so the seed file and the table cannot drift apart silently: a missing key
+#: is a KeyError naming the column, not a default quietly substituted.
+POLICY_COLUMNS = (
+    "currency",
+    "auto_refund_ceiling_paise",
+    "unprovable_ceiling_paise",
+    "unprovable_daily_store_cap_paise",
+    "unprovable_window_days",
+    "damage_claim_window_days",
+    "customer_refund_window_days",
+    "max_refunds_in_window",
+    "not_delivered_grace_days",
+)
+
+
+def _policy_version(conn: DbConnection, policy: dict[str, Any]) -> str:
+    """Write the limits the labels assume. Append-only, so never updated.
+
+    The numbers come from the seed file rather than from `PolicyLimits`,
+    because `store/` may not import `policy/` -- and because a label and the
+    `policy_version` row it assumes should have exactly one source.
+    """
+    version = str(policy["version"])
+    # Composed with `sql.Identifier` rather than f-strings. The column names
+    # come from a constant here, but the habit is the point: psycopg types
+    # `execute` to refuse a plain `str` exactly so this question gets asked.
+    statement = sql.SQL(
+        "insert into policy_version (version, {columns}) values ({places}) "
+        "on conflict do nothing"
+    ).format(
+        columns=sql.SQL(", ").join(sql.Identifier(c) for c in POLICY_COLUMNS),
+        places=sql.SQL(", ").join(sql.Placeholder() * (len(POLICY_COLUMNS) + 1)),
+    )
     with conn.cursor() as cur:
-        cur.execute(
-            "insert into policy_version (version, currency, auto_refund_ceiling_paise, "
-            "unprovable_ceiling_paise, unprovable_daily_store_cap_paise, "
-            "unprovable_window_days, damage_claim_window_days, "
-            "customer_refund_window_days, max_refunds_in_window, not_delivered_grace_days) "
-            "values (%s, 'INR', %s, %s, %s, %s, %s, %s, %s, %s) on conflict do nothing",
-            (
-                limits.version,
-                limits.auto_refund_ceiling_paise,
-                limits.unprovable_ceiling_paise,
-                limits.unprovable_daily_store_cap_paise,
-                limits.unprovable_window_days,
-                limits.damage_claim_window_days,
-                limits.customer_refund_window_days,
-                limits.max_refunds_in_window,
-                limits.not_delivered_grace_days,
-            ),
-        )
+        cur.execute(statement, (version, *(policy[column] for column in POLICY_COLUMNS)))
+    return version
 
 
 def _tenant(conn: DbConnection, tenant: dict[str, Any]) -> str:
@@ -238,6 +256,7 @@ def _one_prior_refund(
     index: int,
     unprovable: bool,
     now: datetime,
+    policy_version: str,
 ) -> None:
     """One complete invented refund from before this development set existed.
 
@@ -300,7 +319,7 @@ def _one_prior_refund(
                 tenant_id,
                 ticket_id,
                 amount,
-                DEV_POLICY_VERSION,
+                policy_version,
                 "seeded history",
                 ["L1"],
                 when,
@@ -364,7 +383,11 @@ def _one_prior_refund(
 
 
 def _history(
-    conn: DbConnection, tenant_id: str, history: dict[str, Any], now: datetime
+    conn: DbConnection,
+    tenant_id: str,
+    history: dict[str, Any],
+    now: datetime,
+    policy_version: str,
 ) -> int:
     made = 0
     for customer_ref, counts in sorted(history.items()):
@@ -380,37 +403,52 @@ def _history(
                 index + 1,
                 unprovable=index >= plain,
                 now=now,
+                policy_version=policy_version,
             )
             made += 1
     return made
 
 
 def _one_ticket(conn: DbConnection, tenant_id: str, ticket: dict[str, Any]) -> None:
+    """Create one development ticket exactly the way `POST /tickets` would.
+
+    Through `intake`, not with its own insert. Two reasons, and the second is
+    the one that bit: there is one definition of what a new ticket is, so the
+    seeder cannot drift from the API -- and `intake` creates the six stage
+    rows. The first version wrote the ticket alone, which made all 30 of them
+    invisible to the worker: `nivaranam check` said "work waiting 0 stages"
+    with thirty pending tickets sitting in the table.
+    """
     order_ref = ticket["order_ref"]
-    customer_ref = str(ticket["customer_ref"])
-    _customer(conn, tenant_id, customer_ref)
-    with conn.cursor() as cur:
-        cur.execute(
-            "insert into ticket (tenant_id, external_id, customer_ref, order_ref, body, "
-            "source, data_origin, pipeline_version, status) "
-            "values (%s, %s, %s, %s, %s, 'seed', 'synthetic', 0, 'pending') "
-            "on conflict (tenant_id, external_id) do nothing",
-            (
-                tenant_id,
-                str(ticket["id"]),
-                customer_ref,
-                None if order_ref is None else str(order_ref),
-                f"{ticket['subject']}\n\n{ticket['body']}",
-            ),
-        )
+    tickets.intake(
+        conn,
+        tenant_id=tenant_id,
+        customer_ref=str(ticket["customer_ref"]),
+        order_ref=None if order_ref is None else str(order_ref),
+        subject=str(ticket["subject"]),
+        body=str(ticket["body"]),
+        source="seed",
+        data_origin="synthetic",
+        external_id=str(ticket["id"]),
+    )
 
 
-def seed(
-    conn: DbConnection, now: datetime | None = None, limits: PolicyLimits | None = None
-) -> SeedReport:
-    """Load the development store and the 30 tickets. Safe to run twice."""
+def seed_store(conn: DbConnection, now: datetime | None = None) -> SeedReport:
+    """The records a ticket is judged against, and nothing that is judged.
+
+    Tenant, policy limits, the `shop` orders, and the prior refunds that give
+    some customers a history. No tickets, so the queue stays empty.
+
+    This is split from `seed_tickets` because the two are wanted separately
+    far more often than together. A test that needs ORD-1001 to exist needs
+    the records; handing it thirty other tickets as well puts thirty pieces of
+    live work in the queue, and anything that then drains the queue acts on
+    all of them. That is what happened: once `_one_ticket` started going
+    through `intake`, the five end-to-end tests that assert "this produced
+    exactly one reply" were reading twenty, because the drain had quietly
+    worked the whole development set as well as the ticket under test.
+    """
     now = now or datetime.now(tz=UTC)
-    limits = limits or PolicyLimits(version=DEV_POLICY_VERSION)
 
     orders_doc = json.loads(SHOP_ORDERS.read_text(encoding="utf-8"))
     tickets_doc = json.loads(DEV_TICKETS.read_text(encoding="utf-8"))
@@ -422,21 +460,42 @@ def seed(
             f"{tenant_id!r} and {tickets_doc['tenant_id']!r}"
         )
 
-    _policy_version(conn, limits)
+    policy_version = _policy_version(conn, tickets_doc["policy"])
 
     for order in orders_doc["orders"]:
         _one_order(conn, tenant_id, order, now)
 
     history_refunds = _history(
-        conn, tenant_id, orders_doc.get("customer_refund_history", {}), now
+        conn, tenant_id, orders_doc.get("customer_refund_history", {}), now, policy_version
     )
-
-    for ticket in tickets_doc["tickets"]:
-        _one_ticket(conn, tenant_id, ticket)
 
     return SeedReport(
         tenant_id=tenant_id,
         orders=len(orders_doc["orders"]),
-        tickets=len(tickets_doc["tickets"]),
+        tickets=0,
         history_refunds=history_refunds,
     )
+
+
+def seed_tickets(conn: DbConnection) -> int:
+    """The 30 labelled development tickets, as live work. Safe to run twice.
+
+    Each goes in through `intake`, so each arrives with its six pending stage
+    rows and the worker can pick it up -- which is the point of seeding them.
+    Needs `seed_store` to have run: the tickets name orders and customers.
+    """
+    tickets_doc = json.loads(DEV_TICKETS.read_text(encoding="utf-8"))
+    tenant_id = str(tickets_doc["tenant_id"])
+    for ticket in tickets_doc["tickets"]:
+        _one_ticket(conn, tenant_id, ticket)
+    return len(tickets_doc["tickets"])
+
+
+def seed(conn: DbConnection, now: datetime | None = None) -> SeedReport:
+    """Load the development store and the 30 tickets. Safe to run twice.
+
+    What `nivaranam seed` runs: a database someone can start the app against
+    and immediately see thirty tickets being worked.
+    """
+    report = seed_store(conn, now)
+    return replace(report, tickets=seed_tickets(conn))

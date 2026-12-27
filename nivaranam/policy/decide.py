@@ -56,6 +56,11 @@ class Decision:
 
     outcome: Outcome
     amount_paise: int
+    #: On a `human` answer, the figure the records support -- what a reviewer
+    #: is being asked about. Zero on every other outcome. It is not payable:
+    #: paying requires `amount_paise`, and H5 keeps that at zero unless the
+    #: outcome is `refund`.
+    proposed_amount_paise: int
     currency: str
     policy_version: str
     reason: str
@@ -73,8 +78,18 @@ def decide(
     day: StoreDay,
     limits: PolicyLimits,
     now: datetime,
+    waived: bool = False,
 ) -> Decision:
-    """Decide one ticket. Pure: same inputs, same answer, always."""
+    """Decide one ticket. Pure: same inputs, same answer, always.
+
+    `waived` is what a human approval means, stated once and in one place. It
+    records every soft rule that fired and stops them changing the outcome.
+    It does **not** touch a hard rule, the proof table, or the amount: a
+    reviewer can agree that Rs 2,500 is worth paying, and cannot make an
+    undelivered order delivered, cannot pay past what was captured, and cannot
+    name a different figure. A refund approved by a person goes through every
+    check an automatic one does, and then one more.
+    """
     currency = order.currency if order is not None else "INR"
 
     def answer(
@@ -88,6 +103,7 @@ def decide(
         return Decision(
             outcome=outcome,
             amount_paise=amount_paise if outcome is Outcome.REFUND else 0,
+            proposed_amount_paise=amount_paise if outcome is Outcome.HUMAN else 0,
             currency=currency,
             policy_version=limits.version,
             reason=reason,
@@ -159,6 +175,7 @@ def decide(
             findings=_note("H2", "the named lines come to nothing"),
         )
 
+
     # 4. Soft rules. Every one that fired is recorded, because a reviewer needs
     #    the whole picture, not the first objection.
     soft = _fired(
@@ -168,8 +185,22 @@ def decide(
         s4_customer_refund_frequency(customer, limits),
         s5_assessment_is_clean(assessment),
     )
+    if soft and not waived:
+        return answer(
+            Outcome.HUMAN, "needs_review", amount_paise=proof.amount_paise, findings=soft
+        )
+
     if soft:
-        return answer(Outcome.HUMAN, "needs_review", findings=soft)
+        # A person has already weighed exactly these. They are kept on the
+        # decision so the record says what was waived and by whose authority,
+        # rather than a refund that looks like nothing ever objected.
+        return answer(
+            Outcome.REFUND,
+            "refund_approved_by_a_person",
+            amount_paise=proof.amount_paise,
+            findings=soft,
+            payment_ref=proof.payment_ref,
+        )
 
     return answer(
         Outcome.REFUND,

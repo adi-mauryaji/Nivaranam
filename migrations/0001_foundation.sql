@@ -186,6 +186,16 @@ create table decision (
     ticket_id       bigint      not null,
     outcome         text        not null check (outcome in ('refund', 'deny', 'inform', 'human')),
     amount_paise    bigint      not null default 0 check (amount_paise >= 0),
+    -- What a reviewer is being ASKED about, on a `human` decision. It is not
+    -- money and it cannot become money: a refund's foreign key targets
+    -- (id, outcome, amount_paise), so nothing can ever be paid against this
+    -- column. It exists because H5 forces `amount_paise` to 0 on every
+    -- outcome but `refund`, which would otherwise leave the approval page
+    -- asking someone to approve a blank.
+    --
+    -- Approving does not turn this into `amount_paise`. It makes the policy
+    -- run again and write a NEW decision whose outcome really is `refund`.
+    proposed_amount_paise bigint not null default 0 check (proposed_amount_paise >= 0),
     currency        text        not null,
     money_mode      text        not null check (money_mode in ('simulated', 'test', 'live')),
     policy_version  text        not null references policy_version (version),
@@ -203,6 +213,9 @@ create table decision (
         check (outcome = 'refund' or amount_paise = 0),
     constraint decision_refund_names_an_amount
         check (outcome <> 'refund' or amount_paise > 0),
+    -- Only a decision that sends a ticket to a person proposes a figure.
+    constraint decision_only_human_proposes
+        check (outcome = 'human' or proposed_amount_paise = 0),
 
     -- H5, second half: the target a refund row points at. Including outcome
     -- and amount in this key is what makes it impossible for a refund to

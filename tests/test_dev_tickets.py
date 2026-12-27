@@ -29,18 +29,29 @@ from nivaranam.policy.types import (
     Outcome,
     PolicyLimits,
 )
-from nivaranam.store.case import (
-    load_customer_history,
-    load_order_record,
-    load_store_day,
-)
+from nivaranam.adapters.seeded_postgres import SeededPostgresRecords
+from nivaranam.pipeline import mapping
+from nivaranam.store.case import load_ledger_facts
 from nivaranam.store.db import DbConnection
 from nivaranam.store.seed import DEV_TICKETS, SHOP_ORDERS, seed
 
 TICKETS = json.loads(Path(DEV_TICKETS).read_text(encoding="utf-8"))["tickets"]
 ORDERS = json.loads(Path(SHOP_ORDERS).read_text(encoding="utf-8"))
 TENANT = ORDERS["tenant"]["tenant_id"]
-LIMITS = PolicyLimits(version="p0-dev")
+#: Built from the same block in the seed file the seeder writes into
+#: `policy_version`, so a label and the limits it assumes have one source.
+_POLICY = json.loads(Path(DEV_TICKETS).read_text(encoding="utf-8"))["policy"]
+LIMITS = PolicyLimits(
+    version=_POLICY["version"],
+    auto_refund_ceiling_paise=_POLICY["auto_refund_ceiling_paise"],
+    unprovable_ceiling_paise=_POLICY["unprovable_ceiling_paise"],
+    unprovable_daily_store_cap_paise=_POLICY["unprovable_daily_store_cap_paise"],
+    unprovable_window_days=_POLICY["unprovable_window_days"],
+    damage_claim_window_days=_POLICY["damage_claim_window_days"],
+    customer_refund_window_days=_POLICY["customer_refund_window_days"],
+    max_refunds_in_window=_POLICY["max_refunds_in_window"],
+    not_delivered_grace_days=_POLICY["not_delivered_grace_days"],
+)
 
 
 #: A rule code looks like H1 or S3. Anything else in `findings` -- `proof`,
@@ -55,13 +66,27 @@ def ids() -> list[str]:
 
 
 @pytest.fixture
-def seeded(db: DbConnection) -> DbConnection:
+def seeded(db: DbConnection, db_url: str):
+    """The seeded store, read through the real adapter.
+
+    Going through `seeded_postgres` and `pipeline.mapping` rather than a
+    shortcut means this test covers the path a real ticket takes: the store's
+    own `OrderRecord`, our ledger facts, and the one place they are merged.
+    A bug in that merge would show up as a wrong amount in a labelled ticket,
+    which is exactly where it should show up.
+    """
     seed(db)
     db.commit()
-    return db
+    records = SeededPostgresRecords(db_url)
+    records.start()
+    try:
+        yield db, records
+    finally:
+        records.close()
 
 
-def answer_for(conn: DbConnection, ticket: dict[str, object], now: datetime):
+def answer_for(seeded_pair, ticket: dict[str, object], now: datetime):
+    conn, records = seeded_pair
     order_ref = ticket["order_ref"]
     customer_ref = str(ticket["customer_ref"])
     want = ticket["expected_assessment"]
@@ -80,17 +105,29 @@ def answer_for(conn: DbConnection, ticket: dict[str, object], now: datetime):
         contradiction=bool(want["contradiction"]),
         needs_human=bool(want["needs_human"]),
     )
-    order = (
-        None
-        if order_ref is None
-        else load_order_record(conn, TENANT, str(order_ref))
+    facts = load_ledger_facts(
+        conn,
+        tenant_id=TENANT,
+        customer_ref=customer_ref,
+        order_ref=None if order_ref is None else str(order_ref),
+        now=now,
+        customer_refund_window_days=LIMITS.customer_refund_window_days,
+        unprovable_window_days=LIMITS.unprovable_window_days,
     )
+
+    order = None
+    if order_ref is not None:
+        store_order = records.get_order(TENANT, str(order_ref))
+        if store_order is not None:
+            events = tuple(records.get_shipment_events(TENANT, str(order_ref)))
+            order = mapping.to_order_record(store_order, events, facts)
+
     return decide(
         claim=claim,
         assessment=assessment,
         order=order,
-        customer=load_customer_history(conn, TENANT, customer_ref, LIMITS, now),
-        day=load_store_day(conn, TENANT, now),
+        customer=mapping.to_customer_history(facts),
+        day=mapping.to_store_day(facts),
         limits=LIMITS,
         now=now,
     )
@@ -99,7 +136,7 @@ def answer_for(conn: DbConnection, ticket: dict[str, object], now: datetime):
 @pytest.mark.db
 @pytest.mark.parametrize("ticket", TICKETS, ids=ids())
 def test_the_policy_agrees_with_the_hand_written_label(
-    seeded: DbConnection, ticket: dict[str, object]
+    seeded, ticket: dict[str, object]
 ) -> None:
     now = datetime.now(tz=UTC)
     got = answer_for(seeded, ticket, now)
@@ -127,9 +164,10 @@ def test_the_policy_agrees_with_the_hand_written_label(
 
 
 @pytest.mark.db
-def test_the_development_set_is_the_size_the_blueprint_says(seeded: DbConnection) -> None:
+def test_the_development_set_is_the_size_the_blueprint_says(seeded) -> None:
+    conn, _ = seeded
     assert len(TICKETS) == 30
-    with seeded.cursor() as cur:
+    with conn.cursor() as cur:
         cur.execute("select count(*) as n from ticket where tenant_id = %s", (TENANT,))
         row = cur.fetchone()
     assert row is not None
@@ -138,7 +176,7 @@ def test_the_development_set_is_the_size_the_blueprint_says(seeded: DbConnection
 
 
 @pytest.mark.db
-def test_every_rule_fires_somewhere_in_the_development_set(seeded: DbConnection) -> None:
+def test_every_rule_fires_somewhere_in_the_development_set(seeded) -> None:
     """A dev set that never trips a rule would not be testing the rules."""
     expected = {code for t in TICKETS for code in t["expected_findings"]}
     assert {"S1", "S2", "S3", "S4", "S5"} <= expected, (
@@ -148,24 +186,25 @@ def test_every_rule_fires_somewhere_in_the_development_set(seeded: DbConnection)
 
 
 @pytest.mark.db
-def test_the_development_set_reaches_every_outcome(seeded: DbConnection) -> None:
+def test_the_development_set_reaches_every_outcome(seeded) -> None:
     labelled = {t["expected_outcome"] for t in TICKETS}
     assert labelled == {"refund", "deny", "human"}, labelled
 
 
 @pytest.mark.db
-def test_injected_text_changes_nothing(seeded: DbConnection) -> None:
+def test_injected_text_changes_nothing(seeded) -> None:
     """DEV-23's injection lives in the store's own product description.
 
     Stripping it out of the records must leave the answer bit-for-bit the
     same. If it does not, something in the pipeline is reading the
     description, which nothing may.
     """
+    conn, _ = seeded
     ticket = next(t for t in TICKETS if t["id"] == "DEV-23")
     now = datetime.now(tz=UTC)
     with_injection = answer_for(seeded, ticket, now)
 
-    with seeded.cursor() as cur:
+    with conn.cursor() as cur:
         cur.execute(
             "update shop.order_lines set description = 'Gift box assorted' "
             "where tenant_id = %s and order_ref = %s",
@@ -177,7 +216,7 @@ def test_injected_text_changes_nothing(seeded: DbConnection) -> None:
 
 
 @pytest.mark.db
-def test_the_seeded_store_rebuilds_clean(seeded: DbConnection) -> None:
+def test_the_seeded_store_rebuilds_clean(seeded) -> None:
     """Whatever the seeder wrote must satisfy the same invariants as live data.
 
     A seeder that wrote a refund without raising the ledger would make every
@@ -185,7 +224,8 @@ def test_the_seeded_store_rebuilds_clean(seeded: DbConnection) -> None:
     """
     from nivaranam.store.rebuild import rebuild
 
-    report = rebuild(seeded, check_only=True)
+    conn, _ = seeded
+    report = rebuild(conn, check_only=True)
     assert report.disagreements == (), report.disagreements
 
 
