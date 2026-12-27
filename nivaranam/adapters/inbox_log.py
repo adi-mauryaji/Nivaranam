@@ -10,12 +10,23 @@ De-duplication is this adapter's problem, not the worker's, because email has
 none of its own: a crash after sending but before recording is the ordinary
 case, and the blueprint names sending twice as what breaks when `smtp` lands.
 Here the dedupe key *is* the filename, so a second send with the same key
-finds the file already there. `os.open` with `O_EXCL` does that check and the
-write in one step, so two workers racing cannot both think they are first.
+finds the file already there.
+
+**The message is written whole and then linked into place.** The first
+version created the file with `O_EXCL` and wrote into it afterwards, which
+reads as one step and is two: a worker killed in between left a **zero-byte
+file under the dedupe key**, and the next attempt found that file, called the
+message a duplicate, and recorded the reply as delivered. The customer was
+never written to and nothing said so. M2 found it at the one point that could
+see it (ADR-029). `os.link` keeps the property the `O_EXCL` was there for --
+it fails if the name is taken, so two workers racing cannot both think they
+are first -- and adds the one it never had: the name appears only once the
+content behind it is complete.
 """
 
 import json
 import os
+import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -70,11 +81,19 @@ class InboxLogChannel:
             ensure_ascii=False,
         )
 
+        # Under a name nothing looks for. A worker killed before the link
+        # leaves one of these behind and no message: debris, which the next
+        # attempt ignores because it is not the dedupe key.
+        part = self._dir / f".{path.stem}.part-{os.getpid()}-{secrets.token_hex(4)}"
+
         try:
-            # Exclusive create: the existence check and the write are one
-            # operation, so two workers racing on the same key cannot both
-            # believe they are the first.
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with open(part, "w", encoding="utf-8") as handle:
+                handle.write(payload + "\n")
+            # Atomic, and it is also the duplicate check: `link` fails if the
+            # name is taken. No fsync -- a process dying does not lose the
+            # page cache, and this adapter makes no claim about a machine
+            # losing power.
+            os.link(part, path)
         except FileExistsError:
             return DeliveryResult(
                 status=DeliveryStatus.DUPLICATE,
@@ -82,15 +101,9 @@ class InboxLogChannel:
             )
         except OSError as exc:
             raise ReplyUndeliverable(f"{NAME}: {exc.__class__.__name__}") from exc
-
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(payload + "\n")
-        except OSError as exc:
-            # A half-written message is worse than none: the next attempt
-            # would see the file and call it a duplicate.
-            path.unlink(missing_ok=True)
-            raise ReplyUndeliverable(f"{NAME}: {exc.__class__.__name__}") from exc
+        finally:
+            # The message now has its real name, or never will.
+            part.unlink(missing_ok=True)
 
         return DeliveryResult(status=DeliveryStatus.SENT, detail=str(path))
 

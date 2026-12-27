@@ -28,6 +28,7 @@ from nivaranam.policy.types import PolicyLimits
 from nivaranam.ports.health import Health
 from nivaranam.ports.refunds import MoneyMode
 from nivaranam.store.db import connect
+from nivaranam.store.tickets import LEASE_SECONDS
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES_FILE = ROOT / "profiles.toml"
@@ -81,6 +82,10 @@ class Settings:
     reply: str
     money_mode: MoneyMode
     worker_threads: int
+    #: How long a claimed stage is held. Not a profile key: it is the same
+    #: for every profile until someone says otherwise, and four copies of a
+    #: number is four places to get it wrong.
+    lease_seconds: int
     bind: str
     tenant_id: str
     store_name: str
@@ -194,6 +199,11 @@ def resolve(overrides: dict[str, Any] | None = None) -> Settings:
         reply=pick("reply", "NIVARANAM_REPLY"),
         money_mode=MoneyMode(pick("money_mode", "NIVARANAM_MONEY_MODE")),
         worker_threads=int(pick("worker_threads", "NIVARANAM_WORKER_THREADS", int)),
+        lease_seconds=int(
+            overrides.get("lease_seconds")
+            or os.environ.get("NIVARANAM_LEASE_SECONDS")
+            or LEASE_SECONDS
+        ),
         bind=pick("bind", "NIVARANAM_BIND"),
         tenant_id=overrides.get("tenant_id") or os.environ.get("NIVARANAM_TENANT", "t-dev"),
         store_name=overrides.get("store_name") or os.environ.get("NIVARANAM_STORE", "Dev Store"),
@@ -332,6 +342,7 @@ def build(
             store_name=settings.store_name,
             limits=limits,
             prompt_version="p0-none" if settings.investigator == "keyword_rules" else "p0-v1",
+            lease_seconds=settings.lease_seconds,
             clock=clock,
         ),
     )

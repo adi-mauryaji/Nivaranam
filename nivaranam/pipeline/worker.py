@@ -68,7 +68,7 @@ def run_one(conn: DbConnection, deps: Deps, tenant_id: str, counters: Counters) 
     the stage's own transition, commits together: a stage that is `done` and
     whose rows are missing would be a lie the next stage would act on.
     """
-    work = queue.claim_next(conn, tenant_id)
+    work = queue.claim_next(conn, tenant_id, deps.lease_seconds)
     if work is None:
         return False
 

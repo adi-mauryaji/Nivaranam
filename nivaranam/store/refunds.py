@@ -107,6 +107,18 @@ def reserve_refund(
         return _refused_by_a_check(exc)
 
 
+def reserved_for(conn: DbConnection, tenant_id: str, idempotency_key: str) -> int | None:
+    """The refund this key already reserved, if any. Read-only, no locks.
+
+    The refund stage asks this *before* re-running the policy. A reservation
+    is itself a change in the facts -- it raised `refunded_paise` when it was
+    made -- so a second pass over step 3 compares the records against a
+    decision that its own reservation has already invalidated (ADR-031).
+    """
+    with conn.cursor() as cur:
+        return _existing(cur, tenant_id, idempotency_key)
+
+
 def _reserve(
     conn: DbConnection,
     *,

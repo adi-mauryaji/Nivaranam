@@ -33,8 +33,8 @@ from nivaranam.ports.refunds import MoneyMode, RefundGateway, RefundInstruction,
 from nivaranam.ports.reply import OutboundReply, ReplyChannel
 from nivaranam.store import artifacts, case
 from nivaranam.store.db import DbConnection
-from nivaranam.store.refunds import RefundLine, Reservation, reserve_refund
-from nivaranam.store.tickets import Claimed, Stage, TicketRow
+from nivaranam.store.refunds import RefundLine, Reservation, reserve_refund, reserved_for
+from nivaranam.store.tickets import LEASE_SECONDS, Claimed, Stage, TicketRow
 
 #: Reasons a reviewer cannot do anything about, so the ticket goes straight
 #: to the reply instead of into the approval queue.
@@ -101,6 +101,12 @@ class Deps:
     prompt_version: str = "p0-none"
     #: Reviewed by a person, so the reply says so before they have answered.
     tell_customer_a_person_is_looking: bool = True
+    #: How long a claimed stage is held before another worker may take it.
+    #: 120 s because `assess` is 2-5 s and must not lose its lease mid-call.
+    #: It is here rather than fixed in `tickets.py` because M2 restarts a
+    #: killed worker twenty times and would otherwise wait 120 s each time for
+    #: a lease that nothing in a running system could shorten.
+    lease_seconds: int = LEASE_SECONDS
     clock: Any = field(default=None)
 
     def now(self) -> datetime:
@@ -529,49 +535,78 @@ def run_refund(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
     if decision.outcome != Outcome.REFUND.value:
         return StageResult(verdict=Verdict.SKIPPED)
 
-    # 1 and 2. Fresh records, fresh policy run. `waived` matches how this
-    # decision was reached, so a reviewer's judgement is not silently re-applied
-    # to an automatic refund, nor silently withdrawn from an approved one.
-    waived = decision.reason == "refund_approved_by_a_person"
+    idempotency_key = f"nv-{ticket.tenant_id}-{decision.id}"
+    already_reserved = reserved_for(conn, ticket.tenant_id, idempotency_key)
+
+    # 1 and 2. Fresh records, fresh policy run -- unless this decision's money
+    # is already reserved.
+    #
+    # **A reservation is itself a change in the facts.** It raised
+    # `refunded_paise` when it was made, so a second pass over this check
+    # compares the records against a decision its own reservation has already
+    # invalidated: the policy answers `nothing_to_refund` because the order has
+    # no headroom left, and the headroom is gone because this very refund took
+    # it. Every retry after step 4 therefore died on `facts_changed` --
+    # including `gateway_unavailable`, which has been in the stage since step 4
+    # and would have turned a two-minute provider outage into a dead ticket
+    # with the money counted as spent. Found while wiring the `unknown`
+    # settlement, not by M2: a `kill -9` rolls the whole stage back, so the
+    # next worker never sees a reservation (ADR-031).
+    #
+    # `waived` matches how this decision was reached, so a reviewer's
+    # judgement is not silently re-applied to an automatic refund, nor
+    # silently withdrawn from an approved one.
+    if already_reserved is None:
+        waived = decision.reason == "refund_approved_by_a_person"
+        try:
+            fresh = _rerun(conn, deps, ticket, waived=waived)
+        except RecordsUnavailable as exc:
+            # Could not read, which is not the same as changed. The reservation
+            # has not happened yet, so retrying costs nothing.
+            if work.stage.attempt >= MAX_ATTEMPTS:
+                return _failed("records_unavailable", str(exc))
+            return _retry("records_unavailable", str(exc))
+
+        if fresh is None:
+            return _failed("order_vanished", "the order is no longer in the store's records")
+
+        if fresh.outcome is not Outcome.REFUND or fresh.amount_paise != decision.amount_paise:
+            detail = (
+                f"the policy now answers {fresh.outcome.value} ({fresh.reason})"
+                if fresh.outcome is not Outcome.REFUND
+                else (
+                    f"the records now support {fresh.amount_paise} paise, not the "
+                    f"{decision.amount_paise} that was decided"
+                )
+            )
+            artifacts.record_event(
+                conn,
+                ticket.tenant_id,
+                kind="facts_changed",
+                ticket_id=ticket.id,
+                payload={"decision_id": decision.id, "detail": detail},
+            )
+            return _failed("facts_changed", detail)
+
+    # The order again, for the payment the money goes back to. Read in its own
+    # right rather than on the strength of the re-run above, which a retry
+    # skips.
     try:
-        fresh = _rerun(conn, deps, ticket, waived=waived)
+        order, _ = _fetch(deps, ticket)
     except RecordsUnavailable as exc:
-        # Could not read, which is not the same as changed. The reservation
-        # has not happened yet, so retrying costs nothing.
         if work.stage.attempt >= MAX_ATTEMPTS:
             return _failed("records_unavailable", str(exc))
         return _retry("records_unavailable", str(exc))
 
-    if fresh is None:
+    if order is None:
         return _failed("order_vanished", "the order is no longer in the store's records")
-
-    if fresh.outcome is not Outcome.REFUND or fresh.amount_paise != decision.amount_paise:
-        detail = (
-            f"the policy now answers {fresh.outcome.value} ({fresh.reason})"
-            if fresh.outcome is not Outcome.REFUND
-            else (
-                f"the records now support {fresh.amount_paise} paise, not the "
-                f"{decision.amount_paise} that was decided"
-            )
-        )
-        artifacts.record_event(
-            conn,
-            ticket.tenant_id,
-            kind="facts_changed",
-            ticket_id=ticket.id,
-            payload={"decision_id": decision.id, "detail": detail},
-        )
-        return _failed("facts_changed", detail)
-
-    order, _ = _fetch(deps, ticket)
-    assert order is not None  # `_rerun` would have returned None otherwise
 
     payment_ref = decision.payment_ref or _payment_to_refund(order)
     if payment_ref is None:
         return _failed("no_captured_payment", "no captured payment to return money to")
 
-    # 3. Reserve. One transaction, three locks, both counters.
-    idempotency_key = f"nv-{ticket.tenant_id}-{decision.id}"
+    # 3. Reserve. One transaction, three locks, both counters. On a retry this
+    # finds the key and answers `ALREADY_RESERVED`, which is the whole point.
     reservation = reserve_refund(
         conn,
         tenant_id=ticket.tenant_id,
@@ -624,10 +659,46 @@ def run_refund(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
             return _failed("gateway_unavailable", str(exc))
         return _retry("gateway_unavailable", str(exc))
 
+    # 6 and 7. An `unknown` is settled by asking the gateway, never by
+    # assuming. Without this the stage recorded `unknown`, returned `done`,
+    # and the reply told the customer their money was back on the strength of
+    # a request that timed out (ADR-030).
+    if result.status is RefundStatus.UNKNOWN:
+        last_try = work.stage.attempt >= MAX_ATTEMPTS
+        try:
+            found = deps.gateway.lookup(payment_ref, idempotency_key)
+        except RefundGatewayUnavailable as exc:
+            detail = f"could not reach the gateway to settle this refund: {exc}"
+            return _failed("refund_unknown", detail) if last_try else _retry(
+                "refund_unknown", detail
+            )
+
+        if found is None:
+            # No record of it at all, so nothing was sent. The reservation
+            # stands and the next attempt carries the same key: the
+            # blueprint's "retried with the same key if nothing is found".
+            detail = "the gateway has no record of this refund"
+            return (
+                _failed("refund_not_at_gateway", f"{detail} after several attempts")
+                if last_try
+                else _retry("refund_not_at_gateway", f"{detail}; sending it again")
+            )
+        result = found
+
     _record_outcome(conn, ticket.tenant_id, reservation.refund_id, result)
 
     if result.status is RefundStatus.REJECTED:
         return _failed("refund_rejected", result.detail or "the gateway refused the refund")
+
+    if result.status is RefundStatus.UNKNOWN:
+        # Asked, and the gateway still does not know. The money stays counted
+        # -- only a definite failure releases a reservation -- and the ticket
+        # stops here instead of telling the customer about a refund nobody can
+        # confirm. `degraded` is how a person is asked to go and check.
+        return _failed(
+            "refund_unknown",
+            result.detail or "the gateway cannot say whether this refund landed",
+        )
 
     return _done()
 

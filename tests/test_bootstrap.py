@@ -18,6 +18,7 @@ from nivaranam.bootstrap import (
     resolve,
 )
 from nivaranam.ports.refunds import MoneyMode
+from nivaranam.store.tickets import LEASE_SECONDS
 
 
 def settings(**overrides: object):
@@ -52,6 +53,22 @@ def test_the_environment_beats_the_profile_but_loses_to_an_explicit_value(
 
     assert settings().worker_threads == 7
     assert settings(worker_threads=2).worker_threads == 2
+
+
+def test_the_lease_length_is_resolvable_and_defaults_to_the_long_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker's lease is an operational knob, not a constant in the queue.
+
+    No profile carries it, like `tenant_id` and `store_name`: it is the same
+    for every profile until someone states otherwise, and stating it in four
+    places would mean four places to get it wrong.
+    """
+    assert settings().lease_seconds == LEASE_SECONDS
+
+    monkeypatch.setenv("NIVARANAM_LEASE_SECONDS", "4")
+    assert settings().lease_seconds == 4
+    assert settings(lease_seconds=9).lease_seconds == 9
 
 
 def test_an_unknown_profile_names_the_valid_ones() -> None:

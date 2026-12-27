@@ -291,6 +291,34 @@ def test_a_different_key_is_a_different_message(channel) -> None:
     assert channel.send(a_message(dedupe_key="t-dev-1-denied")).status is DeliveryStatus.SENT
 
 
+def test_sending_leaves_one_complete_file_and_no_working_files(tmp_path: Path) -> None:
+    """`inbox_log` writes the message whole, then links it into place.
+
+    The link is what de-duplicates and also what keeps the dedupe key from
+    existing before the content behind it does -- the bug M2 found was a
+    zero-byte file under the key, left by a worker killed between creating it
+    and writing it, which the retry then read as a message already sent.
+
+    What is asserted here is the part a crash is not needed to see: the
+    working file does not survive a successful send, and the message that does
+    survive is complete. The crash itself is M2's job, because a test that
+    simulated it would not count.
+    """
+    inbox = tmp_path / "inbox"
+    adapter = InboxLogChannel(inbox)
+    adapter.start()
+
+    assert adapter.send(a_message()).status is DeliveryStatus.SENT
+    assert adapter.send(a_message()).status is DeliveryStatus.DUPLICATE
+
+    files = sorted(path.name for path in inbox.iterdir())
+    assert files == ["t-dev-1-refund_sent.json"], (
+        f"the directory should hold the one message and nothing else, not {files}"
+    )
+    assert (inbox / files[0]).stat().st_size > 0
+    assert adapter.health().detail.startswith("1 message(s)")
+
+
 def test_a_dedupe_key_that_would_escape_the_directory_is_refused(tmp_path: Path) -> None:
     """`inbox_log` turns a value into a path, so it checks rather than trusts."""
     adapter = InboxLogChannel(tmp_path / "inbox")

@@ -14,7 +14,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from dataclasses import replace
+
 from nivaranam.bootstrap import build
+from nivaranam.pipeline.stages import MAX_ATTEMPTS
+from nivaranam.ports.errors import RefundGatewayUnavailable
+from nivaranam.ports.refunds import RefundResult, RefundStatus
 from nivaranam.pipeline.worker import drain
 from nivaranam.store import artifacts
 from nivaranam.store import tickets as queue
@@ -429,3 +434,258 @@ def test_a_second_reviewer_answering_the_same_decision_is_refused(
 
     assert first.status_code == 200
     assert second.status_code == 409
+
+
+@pytest.mark.db
+def test_a_refund_the_gateway_never_confirmed_is_not_reported_as_sent(
+    client: TestClient, system, db: DbConnection, tmp_path: Path
+) -> None:
+    """Blueprint section 6, step 7: an `unknown` refund is settled by `lookup`.
+
+    `unknown` is the state the whole safety argument rests on: the request
+    went out, the money stays counted as spent, and whether the customer
+    received it is not known. What must never happen is the system deciding
+    the question by itself -- and it was. The stage recorded `unknown`,
+    returned `done`, and the reply then told the customer "we have refunded
+    Rs 899.00" on the strength of a request that timed out.
+
+    So: the refund stays counted (it is not released), the ticket ends
+    `degraded` with `refund_unknown` so a person goes and asks the gateway,
+    and no message claims a refund was sent.
+    """
+    with db.cursor() as cur:
+        cur.execute(
+            "insert into gateway.behaviour (tenant_id, mode) values (%s, 'timeout') "
+            "on conflict (tenant_id) do update set mode = 'timeout'",
+            (TENANT,),
+        )
+    db.commit()
+
+    ticket_id = post(
+        client,
+        customer_ref="cust-anita",
+        order_ref="ORD-1001",
+        subject="Bottle abhi tak nahi aaya",
+        body="Namaste, bottle order kiya tha, delivery date 6 din pehle nikal gayi "
+        "aur abhi tak nahi aaya. Paise wapas kar dijiye.",
+    )
+
+    drain(system.settings.database_url, system.deps, TENANT)
+
+    with db.cursor() as cur:
+        cur.execute(
+            "select state, amount_paise from refund where tenant_id = %s "
+            "and order_ref = 'ORD-1001'",
+            (TENANT,),
+        )
+        refunds = [dict(r) for r in cur.fetchall()]
+        cur.execute(
+            "select refunded_paise from order_ledger where tenant_id = %s "
+            "and order_ref = 'ORD-1001'",
+            (TENANT,),
+        )
+        ledger = cur.fetchone()
+
+    # Counted, once, and not released: only a definite `failed` releases a
+    # reservation, and a timeout is never a rejection.
+    assert len(refunds) == 1
+    assert refunds[0]["state"] == "unknown"
+    assert ledger is not None and ledger["refunded_paise"] == 89900
+
+    seen = client.get(f"/tickets/{ticket_id}").json()
+    assert [s["error_code"] for s in seen["stages"] if s["stage"] == "refund"] == [
+        "refund_unknown"
+    ], f"the refund stage hid an unsettled timeout: {seen['stages']}"
+    assert "refund_unknown" in [d["error_code"] for d in seen["degraded"]], (
+        f"an unconfirmed refund has to reach a person, not sit in a finished "
+        f"ticket: degraded={seen['degraded']}"
+    )
+
+    sent = sorted(p.name for p in (tmp_path / "inbox").glob("*.json"))
+    assert sent == [], (
+        f"a message went out about a refund the gateway never confirmed: {sent}"
+    )
+
+
+class GatewayThatLostTheRequest:
+    """A gateway whose answer times out and that then has no record of it.
+
+    `ledger_simulator` cannot produce this state: it writes its row before it
+    answers, on purpose, so `lookup` can always settle a timeout. The state is
+    real for a payment provider, though -- the request never arrived -- and it
+    is the one the blueprint's "retried with the same key if nothing is found"
+    is about, so there has to be something here that can produce it.
+
+    This is a second `RefundGateway`, not a mock of the stage: it is asked
+    real questions and gives real answers, and what the test asserts is what
+    the *stage* then did.
+    """
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def send(self, instruction: object) -> RefundResult:
+        self.sent.append(getattr(instruction, "idempotency_key", ""))
+        return RefundResult(status=RefundStatus.UNKNOWN, gateway_ref=None, detail="timed out")
+
+    def lookup(self, payment_ref: str, idempotency_key: str) -> RefundResult | None:
+        return None
+
+    def start(self) -> None: ...
+
+    def health(self):
+        from nivaranam.ports.health import Health
+
+        return Health(name="lost-the-request", ok=True, detail="forgets everything")
+
+    def close(self) -> None: ...
+
+
+@pytest.mark.db
+def test_a_refund_the_gateway_has_no_record_of_is_sent_again_with_the_same_key(
+    client: TestClient, system, db: DbConnection
+) -> None:
+    """Blueprint section 6, step 7: "retried with the same key if nothing is found".
+
+    A timeout the gateway has never heard of means nothing was sent. The
+    reservation stands, so the retry asks for the same money, and the key is
+    derived from the decision id rather than generated -- which is what keeps
+    the retry from becoming a second payment if the first request was in fact
+    delivered after all.
+    """
+    gateway = GatewayThatLostTheRequest()
+    deps = replace(system.deps, gateway=gateway)
+
+    ticket_id = post(
+        client,
+        customer_ref="cust-anita",
+        order_ref="ORD-1001",
+        subject="Bottle abhi tak nahi aaya",
+        body="Namaste, bottle order kiya tha, delivery date 6 din pehle nikal gayi "
+        "aur abhi tak nahi aaya. Paise wapas kar dijiye.",
+    )
+
+    # Three attempts, because each retry waits before it may be claimed again.
+    for _ in range(MAX_ATTEMPTS + 1):
+        drain(system.settings.database_url, deps, TENANT)
+        with db.cursor() as cur:
+            cur.execute(
+                "update ticket_stage set lease_expires_at = now() where tenant_id = %s "
+                "and ticket_id = %s and stage = 'refund' and status = 'pending'",
+                (TENANT, ticket_id),
+            )
+        db.commit()
+
+    assert len(gateway.sent) == MAX_ATTEMPTS, (
+        f"the refund was sent {len(gateway.sent)} time(s), not {MAX_ATTEMPTS}"
+    )
+    assert len(set(gateway.sent)) == 1, (
+        f"the retries used different idempotency keys, which is how one refund "
+        f"becomes several: {gateway.sent}"
+    )
+
+    with db.cursor() as cur:
+        cur.execute(
+            "select state, count(*) as n from refund where tenant_id = %s "
+            "and order_ref = 'ORD-1001' group by state",
+            (TENANT,),
+        )
+        by_state = {str(r["state"]): int(r["n"]) for r in cur.fetchall()}
+
+    # One reservation, re-used by every attempt, still counted as money out.
+    assert by_state == {"reserved": 1}, (
+        f"each attempt should have found the first reservation, not made its own: {by_state}"
+    )
+
+    seen = client.get(f"/tickets/{ticket_id}").json()
+    assert [d["error_code"] for d in seen["degraded"]] == ["refund_not_at_gateway"]
+
+
+class GatewayDownOnce:
+    """Unreachable on the first send, and an ordinary gateway after that.
+
+    The commonest real failure there is, and until today the stage could not
+    survive it: the reservation was already written, so the retry re-ran the
+    policy, found the order's headroom gone -- taken by its own reservation --
+    and failed the ticket with `facts_changed` while the money stayed counted
+    as spent.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def send(self, instruction: object) -> RefundResult:
+        key = getattr(instruction, "idempotency_key", "")
+        self.calls.append(key)
+        if len(self.calls) == 1:
+            raise RefundGatewayUnavailable("the provider is not answering")
+        return RefundResult(status=RefundStatus.SETTLED, gateway_ref="gw-1", detail="ok")
+
+    def lookup(self, payment_ref: str, idempotency_key: str) -> RefundResult | None:
+        return (
+            RefundResult(status=RefundStatus.SETTLED, gateway_ref="gw-1", detail="ok")
+            if idempotency_key in self.calls[1:]
+            else None
+        )
+
+    def start(self) -> None: ...
+
+    def health(self):
+        from nivaranam.ports.health import Health
+
+        return Health(name="down-once", ok=True, detail="answers on the second try")
+
+    def close(self) -> None: ...
+
+
+@pytest.mark.db
+def test_a_refund_survives_the_gateway_being_down_for_one_attempt(
+    client: TestClient, system, db: DbConnection, tmp_path: Path
+) -> None:
+    """A transient outage costs a retry, not the ticket.
+
+    This is the retry that has existed since step 4 and could never have
+    worked. Nothing covered it because every test either had a gateway that
+    answered or killed the worker outright, and a `kill -9` rolls the stage
+    back so the next attempt never sees a reservation.
+    """
+    gateway = GatewayDownOnce()
+    deps = replace(system.deps, gateway=gateway)
+
+    ticket_id = post(
+        client,
+        customer_ref="cust-anita",
+        order_ref="ORD-1001",
+        subject="Bottle abhi tak nahi aaya",
+        body="Namaste, bottle order kiya tha, delivery date 6 din pehle nikal gayi "
+        "aur abhi tak nahi aaya. Paise wapas kar dijiye.",
+    )
+
+    drain(system.settings.database_url, deps, TENANT)
+    with db.cursor() as cur:
+        cur.execute(
+            "update ticket_stage set lease_expires_at = now() where tenant_id = %s "
+            "and ticket_id = %s and status = 'pending'",
+            (TENANT, ticket_id),
+        )
+    db.commit()
+    drain(system.settings.database_url, deps, TENANT)
+
+    seen = client.get(f"/tickets/{ticket_id}").json()
+    assert seen["status"] == "done", f"a one-attempt outage killed the ticket: {seen}"
+    assert seen["outcome"] == "refund"
+
+    with db.cursor() as cur:
+        cur.execute(
+            "select state, count(*) as n from refund where tenant_id = %s "
+            "and order_ref = 'ORD-1001' group by state",
+            (TENANT,),
+        )
+        by_state = {str(r["state"]): int(r["n"]) for r in cur.fetchall()}
+
+    assert by_state == {"succeeded": 1}, (
+        f"the outage should cost one attempt and no money: {by_state}"
+    )
+    assert len(gateway.calls) == 2
+    assert len(set(gateway.calls)) == 1, "the retry used a different idempotency key"
+    assert len(list((tmp_path / "inbox").glob("*.json"))) == 1
