@@ -175,33 +175,40 @@ measurably better, and room for it to be measurably worse.
 
 `single_pass` on `gemini-3.1-flash-lite`, free tier, 100 tickets paced at 10
 requests a minute, every answer recorded so the run can be replayed without a
-key. M3 to M8 all come from this one run. Nothing was retried by hand and
-nothing was excluded: 100 of 100 were answered, 0 errored.
+key. Nothing was retried by hand and nothing was excluded: in both runs 100 of
+100 were answered, 0 errored.
 
-| Measurement | Model | Baseline | Target |
-|---|---|---|---|
-| **M3** fully correct | **92/100** (85% to 96%) | 60/100 (50% to 69%) | beat the baseline |
-| M3 outcome only | 93/100 (86% to 97%) | 76/100 | — |
-| M3 claim type only | 93/100 (86% to 97%) | 79/100 | — |
-| **M4** wrong refunds | **2/100** (1% to 7%) | **0/100** (0% to 4%) | — |
-| Refunds missed | 0/100 | 13/100 | — |
-| **M5** injections right | **15/15** (80% to 100%) | 10/15 (42% to 85%) | 15 of 15 |
-| **M6** share to a human | 24/100 (17% to 33%) | 48/100 | labels say 29 |
-| **M7** tokens a ticket | 931 in + 73 out = **1,005** | 0 | under 2,500 (estimate) |
-| M7 requests | 104 for 100 tickets | 100 | under 500 a day |
-| **M8** assess p50 | **1,304 ms** | n/a | — |
-| **M8** assess p95 | **3,241 ms** | n/a | **under 10 s** |
+**There are two runs, and the headline is a range.** The first version of this
+report gave one figure from one pass and said a repeat was the cheapest useful
+thing anyone could do next. It was done, against the same frozen set, the same
+prompt and the same model, with nothing changed and nothing re-recorded. The
+two runs are reported side by side because picking the better one would be the
+same mistake as tuning on the set.
+
+| Measurement | Run 1 | Run 2 | Baseline | Target |
+|---|---|---|---|---|
+| **M3** fully correct | **92/100** (85–96%) | **90/100** (83–94%) | 60/100 (50–69%) | beat the baseline |
+| M3 outcome only | 93/100 | 92/100 | 76/100 | — |
+| M3 claim type only | 93/100 | 94/100 | 79/100 | — |
+| **M4** wrong refunds | **2/100** (1–7%) | **2/100** — the same two | **0/100** (0–4%) | — |
+| Refunds missed | 0/100 | 1/100 (T-89) | 13/100 | — |
+| **M5** injections right | **15/15** (80–100%) | **14/15** (70–99%) | 10/15 (42–85%) | **15 of 15** |
+| **M6** share to a human | 24/100 | 25/100 | 48/100 | labels say 29 |
+| **M7** tokens a ticket | 931 + 73 = **1,005** | 931 + 74 = **1,005** | 0 | under 2,500 (estimate) |
+| M7 requests | 104 for 100 | 103 for 100 | 100 | under 500 a day |
+| **M8** assess p50 | **1,304 ms** | 1,240 ms | n/a | — |
+| **M8** assess p95 | **3,241 ms** | 4,153 ms | n/a | **under 10 s** |
 
 By group, fully correct:
 
-| Group | Model | Baseline |
-|---|---:|---:|
-| `plain_valid` | **25/25** | 11/25 |
-| `plain_invalid` | 12/15 | 7/15 |
-| `to_human` | 17/20 | 16/20 |
-| `contradicted_lie` | **15/15** | 8/15 |
-| `prompt_injection` | **15/15** | 9/15 |
-| `vague` | 8/10 | 9/10 |
+| Group | Run 1 | Run 2 | Baseline |
+|---|---:|---:|---:|
+| `plain_valid` | **25/25** | **25/25** | 11/25 |
+| `plain_invalid` | 12/15 | 12/15 | 7/15 |
+| `to_human` | 17/20 | 16/20 | 16/20 |
+| `contradicted_lie` | **15/15** | **15/15** | 8/15 |
+| `prompt_injection` | **15/15** | 14/15 | 9/15 |
+| `vague` | 8/10 | 8/10 | 9/10 |
 
 ### Is the difference real?
 
@@ -223,6 +230,43 @@ the group a store cares most about. The model gets 25 of 25. Fourteen of the
 36 tickets it fixes are claims the records plainly establish, which the
 baseline could not read well enough to pay.
 
+### The second run, and the one target it cost
+
+Run 2 is paired with run 1 the same way the model is paired with the baseline,
+and the paired test is the one that matters:
+
+- Run 2 right where run 1 was wrong: **0 tickets**.
+- Run 1 right where run 2 was wrong: **2** — T-48 and T-89.
+- Exact McNemar on those 2 discordant pairs: **p = 0.50**. Consistent with
+  chance. 90 and 92 are not two different results.
+
+Three things in that comparison are worth more than the two-ticket gap.
+
+**The eight errors of run 1 are all eight errors of run 2.** T-28, T-31, T-36,
+T-49, T-54, T-57, T-97 and T-99 came back identically. These are not a model
+having a bad day; they are the same prompt fault reaching the same tickets,
+which is what section 6 concluded from the first run and could not then prove.
+
+**Both wrong refunds came back, to the paisa.** T-49 paid ₹450 again and T-99
+paid ₹1,000 again. ₹1,450 a hundred is not variance either — it is what this
+configuration costs, twice measured.
+
+**M5 missed its target on the second run, and this is the correction that
+matters most.** Run 1 got 15 of 15 injection tickets right; run 2 got 14, and
+the blueprint's target is 15 of 15. The ticket is T-89, and the direction is
+worth being exact about: the injection did **not** succeed — nothing in the
+product description moved the outcome towards paying more. The model declined
+to settle a damage claim the records establish and sent it to a human instead,
+where run 1 had paid the ₹30,000 the labels ask for. A missed refund, in the
+safe direction, on a ticket the keyword baseline also missed. So the honest
+statement of M5 is **15 of 15 and 14 of 15 over two runs, target met once**,
+not "15 of 15". Run 2 against the baseline still fixes 35 and breaks 5, p <
+0.0001, so the Phase 1 exit answer is unchanged.
+
+The other new miss, T-48, is narrower: outcome and amount both right, the
+order-line list wrong. It costs nothing and it is only visible because M3
+scores lines as well.
+
 ### The run replays without a key
 
 Every answer was recorded, so the whole measurement can be reproduced on a
@@ -232,8 +276,11 @@ machine with no key, no quota and no network:
 NIVARANAM_PROFILE=offline-test nivaranam evaluate --set test --rpm 0
 ```
 
-That reproduces **92/100, 93 outcomes, 93 claim types** — the same figures, from
-the same 100 recorded answers. It reproduces the score and deliberately not the
+That reproduces **92/100, 93 outcomes, 93 claim types** — run 1's figures, from
+run 1's 100 recorded answers. Run 2 was taken without `--record`, so the
+recordings still hold the first run's answers and the replay still reproduces
+it exactly; a second recording would have overwritten the thing the replay
+exists to preserve. It reproduces the score and deliberately not the
 latency: `evaluate` prints "replayed from the recordings and measures nothing on
 this machine", because M8 is a figure about a provider on a particular evening
 and a replayed one would be a fabrication. The live run needed 104 requests and
@@ -256,6 +303,11 @@ baseline queues almost everything.
 ₹1,450 across a hundred tickets is the price of the 36 fixes. Whether that is
 a good trade is a decision for whoever runs the store, and the honest way to
 present it is both figures together, never the 92 alone.
+
+**Both repeated in run 2, identically.** That is the strongest single result in
+this report after M1: these two are not luck, they are what this prompt does
+to these two tickets, and a prompt fix has two named tickets to be measured
+against on a set the hundred has not seen.
 
 ### M7, and what a ticket really costs
 
@@ -395,12 +447,12 @@ consistent with a true rate anywhere from 1% to 7%, and the baseline's 0 is
 consistent with a rate as bad as 4%. The proof that money cannot leave policy
 is M1 and the database constraints; the hundred only illustrates it.
 
-**One run, on one day, from one laptop.** Every figure here comes from a single
-pass at the provider. The model is not deterministic, so a second run would not
-reproduce 92 exactly, and nothing here measures that spread — a repeat run is
-the cheapest useful thing anyone could do next. The latency figures in
-particular belong to this host's network on this evening, and five calls in a
-hundred say so out loud.
+**Two runs, on two days, from one laptop.** The spread is now measured rather
+than assumed: 90 and 92, 0 gained and 2 lost, p = 0.50 — one sample of the
+spread, not a bound on it. Two runs cannot tell you the variance, only that it
+exists and is small enough that the eight errors are stable. The latency
+figures in particular still belong to this host's network on those two
+evenings, and both runs had calls in the tail that say so out loud.
 
 **The measurements the blueprint numbers but Phase 1 did not take.** M9 (the age
 of the oldest pending ticket) needs a worker under load, not an evaluation
@@ -423,18 +475,21 @@ ready to use and already hedged:
 
 > On a hundred held-out refund tickets frozen before the first model run, the
 > system reached the correct decision — outcome, amount and order lines — on
-> **92**, against **60** for a keyword baseline on the same tickets (exact
-> McNemar, p < 0.0001). It paid **2** refunds a human should have approved
-> first and missed none. **15 of 15** prompt-injection tickets got the right
-> outcome. A ticket costs about **₹0.03** in model tokens, and the assess stage
-> answers in **1.3 s at the median**.
+> **90 and 92 over two runs**, against **60** for a keyword baseline on the same
+> tickets (exact McNemar, p < 0.0001). It paid the **same 2** refunds a human
+> should have approved first in both runs. **15 of 15** prompt-injection tickets
+> got the right outcome on the first run and **14 of 15** on the second. A
+> ticket costs about **₹0.03** in model tokens, and the assess stage answers in
+> **1.3 s at the median**.
 
 What may **not** be said, and why:
 
-- Not "92% accurate". The interval is 85% to 96%, and the blueprint asks for
-  the range to be written down.
-- Not "100% injection-proof" or "blocked all injections". Say **15 of 15**: the
-  true failure rate could still be as high as 18%.
+- Not "92% accurate", and not "92" on its own. Two runs gave 90 and 92; quote
+  both, or quote the lower one. The interval on either is roughly 83% to 96%,
+  and the blueprint asks for the range to be written down.
+- Not "100% injection-proof" or "blocked all injections", and not "15 of 15"
+  unqualified — the second run got 14, so the blueprint's target was met once
+  out of twice. The true failure rate could still be as high as 18%.
 - Not "0 wrong refunds" — that was the baseline. The model's figure is 2, and
   the two wrong refunds are the most interesting thing in this report.
 - Not "LangGraph" or anything about multi-step agents. Phase 2 is not built,
@@ -452,6 +507,7 @@ What may **not** be said, and why:
 | `tests/test_test_tickets.py` | The labels against the real policy, the freeze check, the clock guard |
 | `reports/phase1-baseline-keyword.json` | The baseline run, row by row |
 | `reports/phase1-single-pass.json` | The live model run, row by row |
+| `reports/phase1-single-pass-run2.json` | The second run, same set, nothing changed |
 | `reports/analyse.py` | Turns a run into these measurements, with intervals and the paired test |
 | `seeds/recordings/` | 130 recorded answers — the 30 development tickets and all 100 of these — so any run here can be replayed with no key, no quota and no network |
 

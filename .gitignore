@@ -26,13 +26,14 @@ profiles.local.toml
 *.dump
 /reports/*
 # ...except Phase 1's deliverable: the report, the script that computes its
-# figures, and the two runs it cites. Those are evidence a reader needs, not
+# figures, and the three runs it cites. Those are evidence a reader needs, not
 # scratch output -- a report whose numbers nobody can check is a press release.
 # Ad-hoc runs stay ignored.
 !/reports/phase1.md
 !/reports/analyse.py
 !/reports/phase1-baseline-keyword.json
 !/reports/phase1-single-pass.json
+!/reports/phase1-single-pass-run2.json
 # Runtime output: the inbox_log adapter writes one JSON per reply here.
 /var/
 .hypothesis/
