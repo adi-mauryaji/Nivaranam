@@ -27,7 +27,7 @@ from typing import Any
 from psycopg import sql
 
 from nivaranam.store.db import DbConnection
-from nivaranam.store import tickets
+from nivaranam.store import artifacts, tickets
 
 SEEDS_DIR = Path(__file__).resolve().parents[2] / "seeds"
 SHOP_ORDERS = SEEDS_DIR / "shop_orders.json"
@@ -260,13 +260,33 @@ def _one_prior_refund(
 ) -> None:
     """One complete invented refund from before this development set existed.
 
-    Order, ticket, decision and refund, because that is what a refund is. The
-    shop order is real too, so the store and our ledger do not disagree the
-    moment anyone looks.
+    Order, ticket, **case file, assessment**, decision, refund and stages,
+    because that is what a refund is. The shop order is real too, so the store
+    and our ledger do not disagree the moment anyone looks.
+
+    The case file and the assessment were missing from the first version, and
+    the audit query found it: four seeded refunds came back as
+    `unauditable_refund`, which is the check for a refund with no record of
+    what it was for. ADR-015 claims this history is written as complete chains
+    so the same queries work on it, and until now that claim was not quite
+    true -- it held for the queries that count refunds and not for the one
+    that asks whether each was allowed.
+
+    The two kinds need different records, because the claim each one makes has
+    to survive the audit's own re-derivation of the proof table:
+
+    * provable -> `not_delivered`, so the order must have **no** delivery
+      event and a promised date well past the grace period.
+    * unprovable -> `damaged_or_wrong_item`, so the order must have a
+      delivery event *inside* the damage window, or S3 fires.
     """
     order_ref = f"ORD-H-{customer_ref.removeprefix('cust-')}-{index}"
     when = now - timedelta(days=HISTORY_DAYS_AGO)
     amount = HISTORY_REFUND_PAISE
+    claim_type = "damaged_or_wrong_item" if unprovable else "not_delivered"
+    delivered_at = when - timedelta(days=2) if unprovable else None
+    # Comfortably past the 3-day grace, so a non-delivery claim holds.
+    promised_at = when - timedelta(days=10)
 
     _customer(conn, tenant_id, customer_ref)
     with conn.cursor() as cur:
@@ -274,8 +294,15 @@ def _one_prior_refund(
             "insert into shop.orders (tenant_id, order_ref, customer_ref, placed_at, "
             "promised_delivery_at, status) values (%s, %s, %s, %s, %s, 'refunded') "
             "on conflict (tenant_id, order_ref) do nothing",
-            (tenant_id, order_ref, customer_ref, when - timedelta(days=5), when - timedelta(days=2)),
+            (tenant_id, order_ref, customer_ref, when - timedelta(days=15), promised_at),
         )
+        if delivered_at is not None:
+            cur.execute(
+                "insert into shop.shipment_events (tenant_id, event_ref, order_ref, kind, "
+                "occurred_at) values (%s, %s, %s, 'delivered', %s) "
+                "on conflict (tenant_id, event_ref) do nothing",
+                (tenant_id, f"evt-h-{order_ref}-delivered", order_ref, delivered_at),
+            )
         cur.execute(
             "insert into shop.order_lines (tenant_id, order_ref, line_id, description, "
             "amount_paise) values (%s, %s, 'L1', 'Earlier purchase', %s) "
@@ -311,6 +338,59 @@ def _one_prior_refund(
             return
         ticket_id = int(row["id"])
 
+    # The records as a gather stage would have stored them, so the audit can
+    # re-derive this refund the same way it re-derives a real one.
+    artifacts.save_case_file(
+        conn,
+        tenant_id,
+        ticket_id,
+        {
+            "order_ref": order_ref,
+            "order": {
+                "tenant_id": tenant_id,
+                "order_ref": order_ref,
+                "customer_ref": customer_ref,
+                "currency": "INR",
+                "status": "refunded",
+                "placed_at": (when - timedelta(days=15)).isoformat(),
+                "promised_delivery_at": promised_at.isoformat(),
+                "cancelled_before_dispatch": False,
+                "lines": [
+                    {"line_id": "L1", "description": "Earlier purchase", "amount_paise": amount}
+                ],
+                "payments": [
+                    {
+                        "payment_ref": f"pay-h-{order_ref}",
+                        "amount_paise": amount,
+                        "captured": True,
+                        "captured_at": (when - timedelta(days=15)).isoformat(),
+                    }
+                ],
+                "external_refunded_paise": 0,
+            },
+            "shipment_events": (
+                []
+                if delivered_at is None
+                else [{"kind": "delivered", "occurred_at": delivered_at.isoformat()}]
+            ),
+            "records_unavailable": False,
+            "seen_at": when.isoformat(),
+        },
+    )
+    artifacts.save_assessment(
+        conn,
+        tenant_id,
+        ticket_id,
+        claim_type=claim_type,
+        line_item_ids=("L1",),
+        contradiction=False,
+        needs_human=False,
+        summary="seeded history",
+        model_id="seed",
+        prompt_version="seed",
+    )
+
+    with conn.cursor() as cur:
         cur.execute(
             "insert into decision (tenant_id, ticket_id, outcome, amount_paise, currency, "
             "money_mode, policy_version, reason, line_item_ids, created_at) "

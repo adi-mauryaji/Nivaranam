@@ -340,3 +340,78 @@ def test_with_neither_layer_the_ledger_is_over_refunded(db_url: str) -> None:
         f"ledger ended at {refunded} refunded of {captured} captured; "
         f"without either layer it should have gone over"
     )
+
+
+# --- what happens when a database constraint is the thing that refuses -------
+
+
+@pytest.mark.db
+def test_a_line_already_refunded_is_refused_and_not_a_crash(db: DbConnection) -> None:
+    """`refund_line_once_per_order` must come back as a refusal, not an exception.
+
+    The Python headroom check and the database constraints are two layers on
+    purpose, and the point of the second is that it catches what the first
+    missed. That only helps if reaching it produces an answer the caller can
+    act on.
+
+    Found by M1, and the shape of it is worth keeping. The `try/except` sat
+    *inside* `with conn.transaction()`, which works at the top level and fails
+    everywhere the pipeline actually calls this: PostgreSQL turns a `COMMIT`
+    on an aborted transaction into a silent `ROLLBACK`, but a `RELEASE
+    SAVEPOINT` on one is an error. So when `reserve_refund` owned the
+    outermost transaction the handler returned cleanly, and when it was nested
+    inside a stage's transaction -- every real call -- the same handler
+    crashed the stage with `InFailedSqlTransaction`.
+
+    The first version of this test called `reserve_refund` at the top level
+    and passed against the broken code. **It is wrapped in a transaction here
+    for that reason**, which is how the stages call it.
+
+    Nothing noticed before M1 because every race test is refused by the Python
+    headroom check before any statement fails, and the constraint tests go
+    straight to SQL without coming through this function.
+    """
+    seed_store(db, captured_paise=200_000)
+    ticket_id = seed_ticket(db)
+    first_decision = seed_decision(db, ticket_id, amount_paise=100_000)
+    second_decision = seed_decision(db, ticket_id, amount_paise=100_000)
+
+    lines = (RefundLine(line_id="L1", amount_paise=100_000),)
+
+    # The pipeline always calls this inside the stage's own transaction, so
+    # `conn.transaction()` below is a savepoint rather than a BEGIN.
+    db.execute("select 1")  # opens the outer transaction
+
+    first = reserve_refund(
+        db,
+        tenant_id=TENANT,
+        order_ref=ORDER,
+        customer_ref=CUSTOMER,
+        decision_id=first_decision,
+        amount_paise=100_000,
+        currency="INR",
+        money_mode="simulated",
+        lines=lines,
+        idempotency_key="nv-line-taken-1",
+    )
+    assert first.reservation is Reservation.RESERVED
+
+    second = reserve_refund(
+        db,
+        tenant_id=TENANT,
+        order_ref=ORDER,
+        customer_ref=CUSTOMER,
+        decision_id=second_decision,
+        amount_paise=100_000,
+        currency="INR",
+        money_mode="simulated",
+        lines=lines,
+        idempotency_key="nv-line-taken-2",
+    )
+
+    assert second.reservation is Reservation.REFUSED_LINE_TAKEN
+    assert not second.paid
+    assert "H4" in second.findings
+
+    # And the refusal left the ledger exactly where the first refund put it.
+    assert ledger(db)["refunded_paise"] == 100_000

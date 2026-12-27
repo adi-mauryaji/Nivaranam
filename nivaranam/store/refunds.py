@@ -68,9 +68,61 @@ def reserve_refund(
     unprovable: bool = False,
     today: date | None = None,
 ) -> Result:
-    """Count the money, then return. The gateway call happens after this commits."""
+    """Count the money, then return. The gateway call happens after this commits.
+
+    The constraint handlers are **outside** `conn.transaction()`, and that
+    placement is load-bearing. Inside, they worked only when this function
+    owned the outermost transaction: PostgreSQL silently turns a `COMMIT` on an
+    aborted transaction into a `ROLLBACK`, so a handler that caught a
+    constraint violation and returned looked fine. Nested inside a stage's
+    transaction -- which is every call the pipeline makes -- the same return
+    asked psycopg to `RELEASE SAVEPOINT` on an aborted transaction, which is an
+    error, and the stage crashed with `InFailedSqlTransaction` instead of
+    recording the refusal the constraint was there to produce.
+
+    Letting the exception leave the `with` block first means PostgreSQL gets
+    its `ROLLBACK TO SAVEPOINT`, which is valid, and the handler then runs on a
+    connection it can still use. Found by M1 (ADR-025).
+    """
     day = today or date.today()
 
+    try:
+        return _reserve(
+            conn,
+            tenant_id=tenant_id,
+            order_ref=order_ref,
+            customer_ref=customer_ref,
+            decision_id=decision_id,
+            amount_paise=amount_paise,
+            currency=currency,
+            money_mode=money_mode,
+            lines=lines,
+            idempotency_key=idempotency_key,
+            unprovable=unprovable,
+            day=day,
+        )
+    except psycopg.errors.UniqueViolation as exc:
+        return _refused_by_a_unique_key(exc, decision_id)
+    except psycopg.errors.CheckViolation as exc:
+        return _refused_by_a_check(exc)
+
+
+def _reserve(
+    conn: DbConnection,
+    *,
+    tenant_id: str,
+    order_ref: str,
+    customer_ref: str,
+    decision_id: int,
+    amount_paise: int,
+    currency: str,
+    money_mode: str,
+    lines: tuple[RefundLine, ...],
+    idempotency_key: str,
+    unprovable: bool,
+    day: date,
+) -> Result:
+    """The transaction itself. Raises on a constraint; the caller labels it."""
     with conn.transaction():
         with conn.cursor() as cur:
             existing = _existing(cur, tenant_id, idempotency_key)
@@ -125,61 +177,79 @@ def reserve_refund(
                     findings=("H3",),
                 )
 
-            try:
+            cur.execute(
+                "insert into refund (tenant_id, order_ref, decision_id, amount_paise, "
+                "currency, money_mode, state, unprovable, idempotency_key) "
+                "values (%s, %s, %s, %s, %s, %s, 'reserved', %s, %s) returning id",
+                (
+                    tenant_id,
+                    order_ref,
+                    decision_id,
+                    amount_paise,
+                    currency,
+                    money_mode,
+                    unprovable,
+                    idempotency_key,
+                ),
+            )
+            inserted = cur.fetchone()
+            assert inserted is not None
+            refund_id = int(inserted["id"])
+
+            for line in lines:
                 cur.execute(
-                    "insert into refund (tenant_id, order_ref, decision_id, amount_paise, "
-                    "currency, money_mode, state, unprovable, idempotency_key) "
-                    "values (%s, %s, %s, %s, %s, %s, 'reserved', %s, %s) returning id",
-                    (
-                        tenant_id,
-                        order_ref,
-                        decision_id,
-                        amount_paise,
-                        currency,
-                        money_mode,
-                        unprovable,
-                        idempotency_key,
-                    ),
+                    "insert into refund_line (tenant_id, refund_id, order_ref, line_id, "
+                    "amount_paise) values (%s, %s, %s, %s, %s)",
+                    (tenant_id, refund_id, order_ref, line.line_id, line.amount_paise),
                 )
-                inserted = cur.fetchone()
-                assert inserted is not None
-                refund_id = int(inserted["id"])
 
-                for line in lines:
-                    cur.execute(
-                        "insert into refund_line (tenant_id, refund_id, order_ref, line_id, "
-                        "amount_paise) values (%s, %s, %s, %s, %s)",
-                        (tenant_id, refund_id, order_ref, line.line_id, line.amount_paise),
-                    )
+            # The counters go up inside the same transaction as the refund
+            # row. This is the moment the money is counted.
+            cur.execute(
+                "update order_ledger set refunded_paise = refunded_paise + %s, "
+                "updated_at = now() where tenant_id = %s and order_ref = %s",
+                (amount_paise, tenant_id, order_ref),
+            )
 
-                # The counters go up inside the same transaction as the refund
-                # row. This is the moment the money is counted.
+            if unprovable:
                 cur.execute(
-                    "update order_ledger set refunded_paise = refunded_paise + %s, "
-                    "updated_at = now() where tenant_id = %s and order_ref = %s",
-                    (amount_paise, tenant_id, order_ref),
+                    "update daily_budget set unprovable_refunded_paise = "
+                    "unprovable_refunded_paise + %s, updated_at = now() "
+                    "where tenant_id = %s and day = %s",
+                    (amount_paise, tenant_id, day),
                 )
-
-                if unprovable:
-                    cur.execute(
-                        "update daily_budget set unprovable_refunded_paise = "
-                        "unprovable_refunded_paise + %s, updated_at = now() "
-                        "where tenant_id = %s and day = %s",
-                        (amount_paise, tenant_id, day),
-                    )
-
-            except psycopg.errors.UniqueViolation as exc:
-                return _refused_by_a_unique_key(exc, decision_id)
-            except psycopg.errors.CheckViolation as exc:
-                # The database's half of H3, reached only if the Python half
-                # above was wrong. Reaching this is a bug worth hearing about.
-                return Result(
-                    reservation=Reservation.REFUSED_NO_HEADROOM,
-                    detail=f"refused by a database constraint: {exc}",
-                    findings=("H3",),
-                )
-
     return Result(reservation=Reservation.RESERVED, refund_id=refund_id)
+
+
+def _refused_by_a_check(exc: psycopg.errors.CheckViolation) -> Result:
+    """Which CHECK refused, and what that means. Not all of them are H3.
+
+    The first version answered `REFUSED_NO_HEADROOM` with an H3 finding
+    whatever had failed, because H3's ceiling was the only CHECK anyone
+    expected to reach. M1 reached a different one -- a refund line whose
+    amount was zero, from a model naming a line the order does not have -- and
+    it came back reported as an over-refund, which would have sent whoever
+    read it looking at the ledger instead of at the line.
+    """
+    constraint = getattr(exc.diag, "constraint_name", "") or ""
+
+    if constraint == "refund_line_amount_paise_check":
+        return Result(
+            reservation=Reservation.REFUSED_NO_HEADROOM,
+            detail=(
+                "a refund line came to zero paise, which means a line was named that "
+                "this order does not have"
+            ),
+            findings=("H2",),
+        )
+
+    # The database's half of H3, reached only if the Python half above was
+    # wrong. Reaching this is a bug worth hearing about.
+    return Result(
+        reservation=Reservation.REFUSED_NO_HEADROOM,
+        detail=f"refused by a database constraint ({constraint or 'unnamed'}): {exc}",
+        findings=("H3",),
+    )
 
 
 def _existing(cur: DbCursor, tenant_id: str, idempotency_key: str) -> int | None:

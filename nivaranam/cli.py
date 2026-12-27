@@ -17,6 +17,7 @@ import time
 
 from nivaranam.bootstrap import build
 from nivaranam.pipeline.worker import Worker, drain
+from nivaranam.store import audit
 from nivaranam.store.db import connection
 from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
 from nivaranam.store.rebuild import rebuild
@@ -62,6 +63,34 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     else:
         print("already up to date")
     return 0
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    """Check every refund against the rules, in SQL, without the policy.
+
+    Exits non-zero on any violation, so it can be the last line of a test run
+    or a cron job. The refund count is printed next to the violation count
+    because "0 violations" is not a result on its own -- a run that paid
+    nothing at all would print the same thing while proving nothing.
+    """
+    with connection(database_url()) as conn:
+        found = audit.violations(conn, args.tenant)
+        looked_at = audit.refunds_audited(conn, args.tenant)
+
+    if not found:
+        print(f"{looked_at} refund(s) audited, 0 outside policy")
+        return 0
+
+    hard = [v for v in found if v.severity == "hard"]
+    for violation in found:
+        print(violation, file=sys.stderr)
+
+    print(
+        f"\n{looked_at} refund(s) audited, {len(found)} outside policy "
+        f"({len(hard)} hard, {len(found) - len(hard)} soft).",
+        file=sys.stderr,
+    )
+    return 1
 
 
 def cmd_rebuild(args: argparse.Namespace) -> int:
@@ -227,6 +256,12 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("migrate", help="apply pending .sql migrations").set_defaults(func=cmd_migrate)
+
+    audit_parser = sub.add_parser(
+        "audit", help="check every refund against the rules, in SQL, without the policy"
+    )
+    audit_parser.add_argument("--tenant", default=None, help="one store only")
+    audit_parser.set_defaults(func=cmd_audit)
 
     rebuild_parser = sub.add_parser("rebuild", help="recompute derived counters")
     rebuild_parser.add_argument(

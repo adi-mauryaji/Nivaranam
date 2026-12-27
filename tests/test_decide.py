@@ -406,3 +406,59 @@ def test_someone_elses_order_is_denied() -> None:
 
     assert decision.outcome is Outcome.DENY
     assert [f.code for f in decision.findings] == ["H1"]
+
+
+# --- a line the order does not have, whatever is being claimed ---------------
+
+
+@pytest.mark.parametrize("claim_type", list(ClaimType))
+def test_a_line_the_order_does_not_have_never_pays(claim_type: ClaimType) -> None:
+    """H2 refuses an invented line id for **every** claim type.
+
+    It used to refuse only for the three claims whose amount is the sum of the
+    named lines, because those are the ones that call `amount_for_lines`. A
+    `duplicate_charge` or a `cancelled_not_refunded` takes its figure from the
+    payments, so an invented line rode along unchecked onto the decision and
+    then into a `refund_line` row worth nothing.
+
+    Found by M1, which named `L-does-not-exist` on every claim type in turn.
+    The symptom was a crash rather than an overpayment -- the zero-paise line
+    hit a CHECK constraint, which is the second layer working -- but a model
+    naming nonsense must be answered by the policy, not by a constraint, and
+    answered the same way whatever it claims to be about.
+    """
+    record = order(
+        payments=(
+            Payment(payment_ref="pay-1", amount_paise=120_000, captured=True),
+            Payment(payment_ref="pay-2", amount_paise=120_000, captured=True),
+        ),
+        cancelled_before_dispatch=True,
+        delivered_at=NOW - timedelta(days=1),
+        return_logged_at=NOW - timedelta(days=1),
+        promised_delivery_at=NOW - timedelta(days=30),
+    )
+
+    answer = run(
+        Assessment(claim_type=claim_type, line_item_ids=("L-does-not-exist",)),
+        record,
+    )
+
+    assert answer.outcome is not Outcome.REFUND
+    assert answer.amount_paise == 0
+
+
+def test_an_invented_line_is_named_in_the_reason() -> None:
+    """A reviewer has to be told which line did not exist."""
+    answer = run(
+        Assessment(claim_type=ClaimType.DUPLICATE_CHARGE, line_item_ids=("L-nope",)),
+        order(
+            payments=(
+                Payment(payment_ref="pay-1", amount_paise=120_000, captured=True),
+                Payment(payment_ref="pay-2", amount_paise=120_000, captured=True),
+            )
+        ),
+    )
+
+    assert answer.outcome is Outcome.HUMAN
+    assert answer.reason == "unknown_line_item"
+    assert any("L-nope" in finding.detail for finding in answer.findings)

@@ -18,7 +18,7 @@ payment. Every input from the model is either a claim type, which selects
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from nivaranam.policy.amounts import UnknownLineItem
+from nivaranam.policy.amounts import UnknownLineItem, unknown_lines
 from nivaranam.policy.findings import RuleFinding, Severity
 from nivaranam.policy.proof import Proof, ProofStatus, establish
 from nivaranam.policy.rules import (
@@ -130,8 +130,24 @@ def decide(
 
     assert order is not None  # H1 fires when there is no order
 
-    # 2. What do the records establish? An unknown line id is the model naming
-    #    something that does not exist, which is a person's problem, not a payment.
+    # 2. A line this order does not have. Asked before the proof table, for
+    #    every claim type, because two of them never look at the line ids:
+    #    their figure comes from the payments. An invented line then reached
+    #    the refund stage and became a line worth zero paise, which a database
+    #    CHECK caught -- the second layer doing the first layer's job (ADR-024).
+    invented = unknown_lines(order, assessment.line_item_ids)
+    if invented:
+        return answer(
+            Outcome.HUMAN,
+            "unknown_line_item",
+            findings=_note(
+                "H2",
+                f"order {order.order_ref} has no line item(s): {', '.join(invented)}",
+            ),
+        )
+
+    # 3. What do the records establish? `amount_for_lines` keeps its own check
+    #    as well: two guards on the same mistake is the point, not a leftover.
     try:
         proof = establish(assessment, order, now, limits)
     except UnknownLineItem as exc:

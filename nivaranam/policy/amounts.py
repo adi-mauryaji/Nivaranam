@@ -11,6 +11,25 @@ class UnknownLineItem(Exception):
     """
 
 
+def unknown_lines(order: OrderRecord, line_item_ids: tuple[str, ...]) -> tuple[str, ...]:
+    """Named lines this order does not have, in a stable order.
+
+    Separate from `amount_for_lines` because it has to be asked for **every**
+    claim type, not only the ones whose figure is the sum of the named lines.
+    A `duplicate_charge` takes its amount from the payments and a
+    `cancelled_not_refunded` from what is still held, so neither used to look
+    at the line ids at all -- and an invented one rode along onto the decision
+    and into a refund line worth zero paise.
+
+    Found by M1. The symptom was a crash rather than an overpayment, because
+    a zero-paise refund line hits a CHECK constraint, but a model naming
+    something that does not exist has to be answered by the policy and
+    answered the same way whatever it says it is claiming.
+    """
+    known = {line.line_id for line in order.lines}
+    return tuple(sorted({line_id for line_id in line_item_ids if line_id not in known}))
+
+
 def amount_for_lines(order: OrderRecord, line_item_ids: tuple[str, ...]) -> int:
     """Total, in paise, of the named lines of this order.
 

@@ -30,48 +30,13 @@ from psycopg import sql
 
 from nivaranam.store.db import DbConnection, connect
 from nivaranam.store.migrate import apply_pending
+from tests.tables import SHOP_TABLES, TABLES
 
 #: Not `nivaranam`. Override with NIVARANAM_TEST_DATABASE_URL; deliberately
 #: not derived from NIVARANAM_DATABASE_URL, because deriving it would quietly
 #: follow that variable back onto the development database the day someone
 #: points it somewhere unexpected.
 DEFAULT_URL = "postgresql://nivaranam:nivaranam-local-only@127.0.0.1:5433/nivaranam_test"
-
-# The shop tables go first: nothing in `public` points at them, but the
-# seeder fills both and a test that left shop rows behind would see the
-# previous test's store.
-SHOP_TABLES = [
-    ("shop", "refunds"),
-    ("shop", "shipment_events"),
-    ("shop", "payments"),
-    ("shop", "order_lines"),
-    ("shop", "orders"),
-    # The simulator's own records. Leaving these behind made a contract test
-    # find a refund a *previous* test had sent, under the same idempotency
-    # key, and report it as already settled -- which is exactly the behaviour
-    # that test was there to check, so it looked like a code fault.
-    ("gateway", "refunds"),
-    ("gateway", "behaviour"),
-]
-
-TABLES = [
-    "refund_line",
-    "refund",
-    "approval",
-    "decision",
-    "assessment",
-    "case_file",
-    "reply",
-    "event",
-    "ticket_stage",
-    "ticket",
-    "daily_budget",
-    "order_ledger",
-    "customer",
-    "policy_version",
-    "tenant",
-]
-
 
 def database_url() -> str:
     return os.environ.get("NIVARANAM_TEST_DATABASE_URL", DEFAULT_URL)

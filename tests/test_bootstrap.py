@@ -107,6 +107,39 @@ def test_live_money_with_a_hostile_model_is_refused() -> None:
         )
 
 
+def test_live_money_with_a_hostile_investigator_is_refused() -> None:
+    """`hostile` is an investigator (ADR-022), not only a gateway name.
+
+    It is built to ask for the largest refund the records can be read to
+    support. Against a live gateway that is not a test, it is an attacker
+    with the operator's own credentials, so the combination is refused
+    wherever `hostile` appears, not only in the `llm` slot.
+    """
+    with pytest.raises(StartupRefused, match="hostile"):
+        refuse_bad_combinations(
+            settings(
+                money_mode="live",
+                refunds="shopify_refunds",
+                investigator="hostile",
+                llm_allows_real_data=True,
+            )
+        )
+
+
+def test_a_hostile_investigator_is_refused_against_a_sandbox_too() -> None:
+    """`test` mode is a real provider with test keys, not a simulation.
+
+    No real money moves there, so this one is not about rupees: it is about
+    filing manufactured claims against somebody else's system under the
+    operator's own credentials. The tool has no use outside a simulated
+    ledger, so that is the only place it may run.
+    """
+    with pytest.raises(StartupRefused, match="simulated ledger"):
+        refuse_bad_combinations(
+            settings(money_mode="test", investigator="hostile", llm_allows_real_data=False)
+        )
+
+
 def test_the_free_profile_may_not_listen_on_another_address() -> None:
     """The approval page releases refunds and this phase has no login."""
     with pytest.raises(StartupRefused, match="127.0.0.1"):

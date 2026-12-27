@@ -42,6 +42,15 @@ DEFAULT_INBOX = ROOT / "var" / "inbox"
 #: moved, which is worse than an outage.
 PRETEND_ADAPTERS = frozenset({"ledger_simulator", "in_memory", "replay", "hostile"})
 
+#: Adapters that exist only to attack this system's own policy. The hazard
+#: they carry is the opposite of the one above: money moves, correctly as far
+#: as the gateway can tell, towards whatever the adapter asked for. `hostile`
+#: is how M1 is measured (ADR-022), so it is a first-class adapter rather
+#: than test-suite scaffolding, and it may only run against a simulated
+#: ledger -- not even against a provider's sandbox, where it would file
+#: invented claims under the operator's own credentials.
+ATTACK_ADAPTERS = frozenset({"hostile"})
+
 #: Investigators that call a model and therefore need an `LLMGateway`.
 #: `keyword_rules` is not one, which is why `local-free` can name an `llm`
 #: that does not exist yet and still start -- the setting is unused. The
@@ -220,6 +229,21 @@ def refuse_bad_combinations(settings: Settings) -> None:
             raise StartupRefused(
                 f"money_mode = live with {', '.join(pretend)} selected. Customers would be "
                 f"told they were refunded while no money moved."
+            )
+
+    # An attack tool pointed at anything but a simulated ledger. Unlike the
+    # check above, here the money really does move; it is the claim behind it
+    # that was manufactured.
+    if settings.money_mode is not MoneyMode.SIMULATED:
+        attacking = sorted(
+            {settings.investigator, settings.llm, settings.commerce} & ATTACK_ADAPTERS
+        )
+        if attacking:
+            raise StartupRefused(
+                f"money_mode = {settings.money_mode.value} with "
+                f"{', '.join(attacking)} selected. That adapter manufactures the "
+                f"largest claim the records can be read to support, and it may only "
+                f"run against a simulated ledger."
             )
 
     # Phase 0 has no login. A listener on any other address is an approval
