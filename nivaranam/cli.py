@@ -247,6 +247,11 @@ def cmd_check(args: argparse.Namespace) -> int:
             print(f"llm key         {settings.masked_api_key()}")
         print(f"commerce        {settings.commerce}")
         print(f"refunds         {settings.refunds}")
+        if settings.refunds == "razorpay":
+            # The prefix is the whole point of printing it: it is the one
+            # place an operator can read whether this process is about to
+            # spend real money.
+            print(f"razorpay key    {settings.masked_razorpay_key()}")
         print(f"reply           {settings.reply} -> {settings.inbox_dir}")
         print(f"policy          {system.limits.version}")
         print(f"worker threads  {settings.worker_threads}")

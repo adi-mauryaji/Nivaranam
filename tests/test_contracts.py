@@ -28,6 +28,7 @@ from nivaranam.adapters.in_memory import InMemoryChannel, InMemoryGateway, InMem
 from nivaranam.adapters.inbox_log import InboxLogChannel
 from nivaranam.adapters.ledger_simulator import LedgerSimulatorGateway
 from nivaranam.adapters.openai_compat import OpenAICompatGateway
+from nivaranam.adapters.razorpay import RazorpayRefunds
 from nivaranam.adapters.replay import ReplayGateway, fingerprint
 from nivaranam.adapters.single_pass import SinglePassInvestigator
 from nivaranam.adapters.seeded_postgres import SeededPostgresRecords
@@ -45,6 +46,8 @@ from nivaranam.ports.refunds import MoneyMode, RefundInstruction, RefundStatus
 from nivaranam.ports.reply import DeliveryStatus, OutboundReply
 from nivaranam.store.db import DbConnection
 from nivaranam.store.seed import seed_store
+
+from tests.razorpay_fake import BASE_URL, SECRET, TEST_KEY_ID, FakeRazorpay
 
 NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 TENANT = "t-dev"
@@ -142,15 +145,41 @@ def test_health_names_itself_and_says_what_it_found(records) -> None:
 # --- RefundGateway ---------------------------------------------------------------
 
 
-@pytest.fixture(params=["in_memory", "ledger_simulator"])
-def gateway(request: pytest.FixtureRequest, db: DbConnection, db_url: str):
+@pytest.fixture(params=["in_memory", "ledger_simulator", "razorpay"])
+def gateway_and_mode(request: pytest.FixtureRequest, db: DbConnection, db_url: str):
+    """Each gateway, with the kind of money it is allowed to move.
+
+    The mode travels with the adapter because it is not a free choice: the
+    two simulators refuse nothing, and `razorpay` refuses a `simulated`
+    instruction outright -- a real payment provider asked to move pretend
+    money is a mistake, not a configuration. The contract below is therefore
+    "behaves the same with the money it is for", which is the strongest claim
+    that is actually true.
+    """
     if request.param == "in_memory":
-        adapter = InMemoryGateway()
+        adapter, mode = InMemoryGateway(), MoneyMode.SIMULATED
+    elif request.param == "ledger_simulator":
+        adapter, mode = LedgerSimulatorGateway(db_url), MoneyMode.SIMULATED
     else:
-        adapter = LedgerSimulatorGateway(db_url)
+        # The fake does not honour `X-Refund-Idempotency`, so the retry test
+        # below passes only because the adapter looks the refund up first.
+        adapter = RazorpayRefunds(
+            TEST_KEY_ID, SECRET, BASE_URL, transport=FakeRazorpay().transport()
+        )
+        mode = MoneyMode.TEST
     adapter.start()
-    yield adapter
+    yield adapter, mode
     adapter.close()
+
+
+@pytest.fixture
+def gateway(gateway_and_mode):
+    return gateway_and_mode[0]
+
+
+@pytest.fixture
+def money_mode(gateway_and_mode) -> MoneyMode:
+    return gateway_and_mode[1]
 
 
 def an_instruction(**overrides: object) -> RefundInstruction:
@@ -167,29 +196,35 @@ def an_instruction(**overrides: object) -> RefundInstruction:
 
 
 @pytest.mark.db
-def test_a_refund_is_accepted_and_names_its_gateway_reference(gateway) -> None:
-    result = gateway.send(an_instruction())
+def test_a_refund_is_accepted_and_names_its_gateway_reference(
+    gateway, money_mode: MoneyMode
+) -> None:
+    result = gateway.send(an_instruction(money_mode=money_mode))
 
     assert result.status in (RefundStatus.SETTLED, RefundStatus.ACCEPTED)
     assert result.gateway_ref
 
 
 @pytest.mark.db
-def test_the_same_key_sent_twice_is_one_refund_with_one_reference(gateway) -> None:
+def test_the_same_key_sent_twice_is_one_refund_with_one_reference(
+    gateway, money_mode: MoneyMode
+) -> None:
     """The crash-recovery case. A second send must not be a second refund."""
-    first = gateway.send(an_instruction())
-    second = gateway.send(an_instruction())
+    first = gateway.send(an_instruction(money_mode=money_mode))
+    second = gateway.send(an_instruction(money_mode=money_mode))
 
     assert second.gateway_ref == first.gateway_ref
     assert second.status == first.status
 
 
 @pytest.mark.db
-def test_lookup_finds_a_refund_that_was_sent_and_nothing_that_was_not(gateway) -> None:
+def test_lookup_finds_a_refund_that_was_sent_and_nothing_that_was_not(
+    gateway, money_mode: MoneyMode
+) -> None:
     """How an `unknown` is settled without trusting the idempotency header."""
     assert gateway.lookup("pay-1001", "nv-t-dev-0001") is None
 
-    sent = gateway.send(an_instruction())
+    sent = gateway.send(an_instruction(money_mode=money_mode))
     found = gateway.lookup("pay-1001", "nv-t-dev-0001")
 
     assert found is not None
@@ -760,6 +795,7 @@ CONSTRUCTOR_ARGS: dict[str, tuple[object, ...]] = {
     "in_memory": (),
     "seeded_postgres": ("postgresql://unused/unused",),
     "ledger_simulator": ("postgresql://unused/unused",),
+    "razorpay": ("rzp_test_unused", "unused-secret"),
     "inbox_log": ("/tmp/nivaranam-not-written",),
 }
 

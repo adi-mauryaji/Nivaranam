@@ -52,8 +52,17 @@ worker_threads = 1
 bind = "127.0.0.1"
 
 [profiles.sandbox-payments]
+# Phase 3. Two of the three things this profile was waiting for exist now:
+# the `razorpay` adapter, and the idempotency check of blueprint section 6 --
+# which turned out to mean looking the refund up before sending one, because
+# Razorpay will not promise its own header works in Test Mode. What is left
+# needs a person: a Razorpay account, its test keys, and about five test
+# payments made by hand, because a refund needs a payment to go back to and
+# nothing in this repository can create one. Until a refund has actually gone
+# through the sandbox, this profile stays unbuilt -- an adapter that passes
+# its tests against a mock server has been proved against a mock server.
 built = false
-still_needs = "the Razorpay adapter, about 5 test payments made by hand, and the idempotency check in blueprint section 6"
+still_needs = "a Razorpay account with test keys in RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET, and about 5 test payments made by hand for refunds to go back to. The adapter and the idempotency check are done"
 llm = "openai_compat"
 llm_model = "gemini-3.1-flash-lite"
 llm_allows_real_data = false

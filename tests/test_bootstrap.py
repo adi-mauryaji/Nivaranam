@@ -95,10 +95,19 @@ def test_an_unknown_profile_names_the_valid_ones() -> None:
 
 
 def test_a_profile_that_is_not_built_prints_what_it_still_needs() -> None:
+    """And what it still needs is what is *left*, not what it needed once.
+
+    Phase 3 built the adapter and the idempotency check, so naming those
+    here again would send the next reader to write code that exists. What
+    remains needs a person: an account, its test keys, and payments for the
+    refunds to go back to.
+    """
     with pytest.raises(StartupRefused) as raised:
         settings(profile="sandbox-payments")
 
-    assert "Razorpay adapter" in str(raised.value)
+    message = str(raised.value)
+    assert "RAZORPAY_KEY_ID" in message
+    assert "test payments made by hand" in message
 
 
 def test_the_password_is_masked_and_the_rest_is_not() -> None:
@@ -117,6 +126,81 @@ def test_a_real_store_with_a_different_gateway_is_refused() -> None:
         refuse_bad_combinations(
             settings(commerce="shopify_admin", refunds="razorpay")
         )
+
+
+# --- the Razorpay pairings (Phase 3) -------------------------------------------
+
+
+def test_a_real_provider_asked_to_move_pretend_money_is_refused() -> None:
+    """`razorpay` under `simulated`: refunds filed with a payment provider
+    under the operator's own credentials, for money that does not exist."""
+    with pytest.raises(StartupRefused, match="ledger_simulator"):
+        refuse_bad_combinations(
+            settings(
+                refunds="razorpay",
+                money_mode="simulated",
+                razorpay_key_id="rzp_test_0000000000",
+                razorpay_key_secret="s",
+            )
+        )
+
+
+def test_razorpay_without_credentials_is_refused_by_name() -> None:
+    """Before the first ticket, not at it. A ticket each burning its attempts
+    on a 401 puts the real cause in thirty copies of an error column."""
+    with pytest.raises(StartupRefused, match="RAZORPAY_KEY_ID"):
+        refuse_bad_combinations(settings(refunds="razorpay", money_mode="test"))
+
+
+def test_a_live_key_under_test_money_is_refused() -> None:
+    """**The expensive one.** Real money spent while its operator reads the
+    word "test" in their own configuration."""
+    with pytest.raises(StartupRefused, match="live Razorpay key"):
+        refuse_bad_combinations(
+            settings(
+                refunds="razorpay",
+                money_mode="test",
+                razorpay_key_id="rzp_live_0000000000",
+                razorpay_key_secret="s",
+            )
+        )
+
+
+def test_a_test_key_under_live_money_is_refused() -> None:
+    """The other direction: real customers told their refund is on its way
+    out of a sandbox."""
+    with pytest.raises(StartupRefused, match="test Razorpay key"):
+        refuse_bad_combinations(
+            settings(
+                refunds="razorpay",
+                money_mode="live",
+                llm_allows_real_data=True,
+                razorpay_key_id="rzp_test_0000000000",
+                razorpay_key_secret="s",
+            )
+        )
+
+
+def test_a_key_that_names_neither_mode_is_refused_rather_than_guessed() -> None:
+    with pytest.raises(StartupRefused, match="neither rzp_test_ nor rzp_live_"):
+        refuse_bad_combinations(
+            settings(
+                refunds="razorpay",
+                money_mode="test",
+                razorpay_key_id="some-other-credential",
+                razorpay_key_secret="s",
+            )
+        )
+
+
+def test_the_razorpay_key_is_masked_wherever_a_person_reads_it() -> None:
+    resolved = settings(razorpay_key_id="rzp_test_AbCdEfGhIjKlMn")
+
+    masked = resolved.masked_razorpay_key()
+
+    assert masked.startswith("rzp_test_")
+    assert "AbCdEfGhIjKlMn" not in masked
+    assert settings().masked_razorpay_key() == "(unset)"
 
 
 def test_live_money_with_a_simulator_is_refused() -> None:

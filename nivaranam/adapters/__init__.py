@@ -18,6 +18,7 @@ from nivaranam.adapters.inbox_log import InboxLogChannel
 from nivaranam.adapters.keyword_rules import KeywordRulesInvestigator
 from nivaranam.adapters.ledger_simulator import LedgerSimulatorGateway
 from nivaranam.adapters.openai_compat import OpenAICompatGateway
+from nivaranam.adapters.razorpay import RazorpayRefunds
 from nivaranam.adapters.replay import ReplayGateway
 from nivaranam.adapters.seeded_postgres import SeededPostgresRecords
 from nivaranam.adapters.single_pass import SinglePassInvestigator
@@ -43,6 +44,11 @@ ADAPTERS: dict[str, dict[str, type]] = {
     "RefundGateway": {
         "ledger_simulator": LedgerSimulatorGateway,
         "in_memory": InMemoryGateway,
+        # Phase 3. Test money through a real provider, admitted only once M1
+        # was 0 and M2 was 20 of 20 -- the two gates the swap matrix sets on
+        # this row, because this is the first adapter whose mistakes are
+        # somebody's money rather than a row in a table.
+        "razorpay": RazorpayRefunds,
     },
     "ReplyChannel": {
         "inbox_log": InboxLogChannel,
@@ -66,6 +72,7 @@ __all__ = [
     "ADAPTERS",
     "HostileGateway",
     "OpenAICompatGateway",
+    "RazorpayRefunds",
     "ReplayGateway",
     "SinglePassInvestigator",
     "InMemoryChannel",

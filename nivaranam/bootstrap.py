@@ -98,6 +98,13 @@ class Settings:
     commerce: str
     refunds: str
     reply: str
+    #: Razorpay's credentials, for `refunds = razorpay`. Same rule as the LLM
+    #: key: read from the environment only, never from `profiles.toml`, which
+    #: is committed. The id is shown masked by `nivaranam check` because its
+    #: `rzp_test_` / `rzp_live_` prefix is the one fact about it worth
+    #: reading; the secret is never shown at all.
+    razorpay_key_id: str
+    razorpay_key_secret: str
     money_mode: MoneyMode
     worker_threads: int
     #: How long a claimed stage is held. Not a profile key: it is the same
@@ -116,6 +123,14 @@ class Settings:
     def masked_api_key(self) -> str:
         """For `nivaranam check`. Enough to tell two keys apart, not to use one."""
         return mask_key(self.llm_api_key) if self.llm_api_key else "(unset)"
+
+    def masked_razorpay_key(self) -> str:
+        """For `nivaranam check`. The prefix is the part worth reading."""
+        if not self.razorpay_key_id:
+            return "(unset)"
+        if len(self.razorpay_key_id) <= 12:
+            return "***"
+        return f"{self.razorpay_key_id[:9]}...{self.razorpay_key_id[-4:]}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +277,21 @@ def resolve(overrides: dict[str, Any] | None = None) -> Settings:
         commerce=pick("commerce", "NIVARANAM_COMMERCE"),
         refunds=pick("refunds", "NIVARANAM_REFUNDS"),
         reply=pick("reply", "NIVARANAM_REPLY"),
+        razorpay_key_id=str(
+            overrides.get("razorpay_key_id")
+            # `RAZORPAY_KEY_ID` second, for the same reason `GEMINI_API_KEY`
+            # is: it is the name Razorpay's own documentation uses, so it is
+            # the one already in people's shells.
+            or os.environ.get("NIVARANAM_RAZORPAY_KEY_ID")
+            or os.environ.get("RAZORPAY_KEY_ID")
+            or ""
+        ),
+        razorpay_key_secret=str(
+            overrides.get("razorpay_key_secret")
+            or os.environ.get("NIVARANAM_RAZORPAY_KEY_SECRET")
+            or os.environ.get("RAZORPAY_KEY_SECRET")
+            or ""
+        ),
         money_mode=MoneyMode(pick("money_mode", "NIVARANAM_MONEY_MODE")),
         worker_threads=int(pick("worker_threads", "NIVARANAM_WORKER_THREADS", int)),
         lease_seconds=int(
@@ -304,6 +334,50 @@ def refuse_bad_combinations(settings: Settings) -> None:
             raise StartupRefused(
                 f"money_mode = live with {', '.join(pretend)} selected. Customers would be "
                 f"told they were refunded while no money moved."
+            )
+
+    # A real payment provider asked to move pretend money. The adapter
+    # refuses this per instruction as well, because an instruction can reach
+    # it from a test; here it stops the process, which is where an operator
+    # finds out before any ticket does.
+    if settings.refunds == "razorpay" and settings.money_mode is MoneyMode.SIMULATED:
+        raise StartupRefused(
+            "refunds = razorpay with money_mode = simulated. This adapter files refunds "
+            "with a payment provider under your own credentials; simulated money belongs "
+            "to ledger_simulator. Use the sandbox-payments profile for test money."
+        )
+
+    if settings.refunds == "razorpay":
+        if not settings.razorpay_key_id or not settings.razorpay_key_secret:
+            raise StartupRefused(
+                "refunds = razorpay with no credentials. Set RAZORPAY_KEY_ID and "
+                "RAZORPAY_KEY_SECRET (or the NIVARANAM_ prefixed names). To work without "
+                "them, use NIVARANAM_REFUNDS=ledger_simulator, which moves no money."
+            )
+
+        # **The expensive mistake this project can still make.** `rzp_live_`
+        # under `money_mode = test` spends real money while its operator
+        # reads the word "test" in their own configuration. The key says
+        # which one it is, so there is no reason to find out from a bank
+        # statement.
+        key_mode = (
+            MoneyMode.LIVE
+            if settings.razorpay_key_id.startswith("rzp_live_")
+            else MoneyMode.TEST
+            if settings.razorpay_key_id.startswith("rzp_test_")
+            else None
+        )
+        if key_mode is None:
+            raise StartupRefused(
+                f"refunds = razorpay with a key id that is neither rzp_test_ nor rzp_live_ "
+                f"({settings.masked_razorpay_key()}). Refusing rather than guessing which "
+                f"kind of money it spends."
+            )
+        if key_mode is not settings.money_mode:
+            raise StartupRefused(
+                f"money_mode = {settings.money_mode.value} with a {key_mode.value} Razorpay "
+                f"key ({settings.masked_razorpay_key()}). The two disagree about whether "
+                f"these refunds spend real money, and the key wins."
             )
 
     # An attack tool pointed at anything but a simulated ledger. Unlike the
@@ -464,6 +538,12 @@ def _construct(port: str, name: str, settings: Settings) -> Any:
 
     if name in ("seeded_postgres", "ledger_simulator"):
         return cls(settings.database_url)
+    if name == "razorpay":
+        # The only adapter besides `openai_compat` that holds a credential,
+        # and like that one it is handed the credential rather than reading
+        # the environment itself: one reader of the environment is what makes
+        # `nivaranam check` the single answer to what this process will do.
+        return cls(settings.razorpay_key_id, settings.razorpay_key_secret)
     if name == "inbox_log":
         return cls(settings.inbox_dir)
     if port == "LLMGateway":
