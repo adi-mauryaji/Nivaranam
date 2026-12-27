@@ -24,6 +24,7 @@ from nivaranam.adapters.keyword_rules import KeywordRulesInvestigator
 from nivaranam.adapters.seeded_postgres import SeededPostgresRecords
 from nivaranam.adapters.single_pass import SinglePassInvestigator
 from nivaranam.evaluate import Report, TicketResult, _percentile, run
+from nivaranam.pipeline.stages import MAX_ATTEMPTS
 from nivaranam.ports.errors import LLMInvalidOutput, LLMQuotaExhausted, LLMUnavailable
 from nivaranam.ports.health import Health
 from nivaranam.ports.llm import StructuredReply, StructuredRequest
@@ -453,3 +454,92 @@ def test_the_history_the_seeder_writes_on_purpose_is_not_called_pollution(
     assert row is not None and row["n"] > 0, "the fixture no longer writes any history"
 
     _refuse_a_dirty_store("t-dev")
+
+
+# --- a stall is not an answer -------------------------------------------------
+
+
+@pytest.mark.db
+def test_a_stalled_call_is_retried_and_the_ticket_is_still_scored(
+    db: DbConnection, records
+) -> None:
+    """The harness must retry what the worker retries, or it measures one call.
+
+    `run_assess` gives a ticket `MAX_ATTEMPTS` goes at the model before
+    failing it. Gemini's free endpoint answers this prompt in about a second
+    most of the time and then, at a busy hour, stalls for minutes on perhaps
+    half the calls before returning the same short answer; abandoning such a
+    call on the deadline and asking again usually gets it at once. A harness
+    that gave up after the first `LLMUnavailable` would book the free tier's
+    bad minutes as the model's mistakes.
+    """
+    investigator = SinglePassInvestigator(
+        Gateway(
+            LLMUnavailable("no complete answer within 30s"),
+            LLMUnavailable("no complete answer within 30s"),
+            an_answer(),
+        )
+    )
+
+    report = evaluate(db, records, investigator, tickets=TICKETS[:1])
+
+    assert report.counts()["errored"] == 0, "the third attempt answered"
+    assert report.rows[0].attempts == 3
+    assert report.cost()["requests"] == 3, (
+        "three calls were made and the free tier counted three; a report that "
+        "said one would understate the allowance this run spent"
+    )
+
+
+@pytest.mark.db
+def test_retrying_stops_at_the_worker_s_own_limit_and_says_how_many_it_tried(
+    db: DbConnection, records
+) -> None:
+    """Bounded by the same constant the pipeline uses, not a number of its own."""
+    investigator = SinglePassInvestigator(Gateway(LLMUnavailable("provider is down")))
+
+    report = evaluate(db, records, investigator, tickets=TICKETS[:1])
+
+    assert len(report.errored) == 1
+    assert report.rows[0].attempts == MAX_ATTEMPTS
+    assert f"gave up after {MAX_ATTEMPTS} attempts" in str(report.rows[0].error)
+    assert report.cost()["requests"] == MAX_ATTEMPTS
+
+
+@pytest.mark.db
+def test_bad_output_is_the_model_s_answer_and_is_not_retried(
+    db: DbConnection, records
+) -> None:
+    """Asking twice for a schema it just broke would flatter the score.
+
+    A stall is the provider failing to answer. Output that breaks the schema
+    *is* the answer, and M3 is a measure of the answers.
+    """
+    gateway = Gateway({"claim_type": "nonsense"})
+    investigator = SinglePassInvestigator(gateway)
+
+    report = evaluate(db, records, investigator, tickets=TICKETS[:1])
+
+    assert len(report.errored) == 1
+    assert "LLMInvalidOutput" in str(report.rows[0].error)
+    assert gateway.calls == 1, "a bad answer was asked for again"
+    assert report.rows[0].attempts == 1
+
+
+@pytest.mark.db
+def test_each_retry_is_announced_rather_than_hidden(db: DbConnection, records) -> None:
+    """A retried call is spent allowance. The operator gets told."""
+    seen: list[tuple[str, int]] = []
+    investigator = SinglePassInvestigator(
+        Gateway(LLMUnavailable("stalled"), an_answer())
+    )
+
+    evaluate(
+        db,
+        records,
+        investigator,
+        tickets=TICKETS[:1],
+        on_retry=lambda ticket_id, attempt, exc: seen.append((ticket_id, attempt)),
+    )
+
+    assert seen == [(str(TICKETS[0]["id"]), 1)]

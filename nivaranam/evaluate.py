@@ -41,9 +41,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from nivaranam.pipeline import mapping
+from nivaranam.pipeline.stages import MAX_ATTEMPTS
 from nivaranam.policy.decide import decide
 from nivaranam.policy.types import PolicyLimits
-from nivaranam.ports.errors import LLMQuotaExhausted, PortError
+from nivaranam.ports.errors import LLMQuotaExhausted, LLMUnavailable, PortError
 from nivaranam.ports.investigator import CaseFile, TicketText
 from nivaranam.store import case
 from nivaranam.store.db import DbConnection
@@ -72,6 +73,10 @@ class TicketResult:
     tokens_in: int
     tokens_out: int
     latency_ms: int
+    #: How many times this ticket was put to the gateway. More than one means
+    #: an attempt was abandoned on the deadline and tried again, which the
+    #: free tier counted and billed. `requests` sums this, not the rows.
+    attempts: int = 1
     #: Set when the investigator could not answer at all. Such a row is
     #: `errored`, and is excluded from every correctness count.
     error: str | None = None
@@ -127,13 +132,15 @@ class Report:
     def cost(self) -> dict[str, int | float]:
         """M7 and M8, from the same run that produced the score.
 
-        `requests` counts tickets that reached the gateway, errors included:
-        a request that came back 400 was still a request, and the free tier
-        counts it.
+        `requests` counts calls that reached the gateway, errors included: a
+        request that came back 400 was still a request, and the free tier
+        counts it. It sums `attempts` rather than counting rows, because a
+        ticket abandoned on the deadline and retried cost the allowance twice
+        and would otherwise be reported as one request.
         """
         latencies = sorted(r.latency_ms for r in self.rows if r.latency_ms > 0)
         return {
-            "requests": len(self.rows),
+            "requests": sum(r.attempts for r in self.rows),
             "tokens_in": sum(r.tokens_in for r in self.rows),
             "tokens_out": sum(r.tokens_out for r in self.rows),
             "assess_p50_ms": _percentile(latencies, 50),
@@ -181,6 +188,7 @@ def run(
     now: datetime | None = None,
     requests_per_minute: float = 0.0,
     on_ticket: Callable[[TicketResult], None] | None = None,
+    on_retry: Callable[[str, int, PortError], None] | None = None,
 ) -> Report:
     """Assess and decide every ticket, scoring each against its own label.
 
@@ -217,6 +225,7 @@ def run(
                 tenant_id=tenant_id,
                 limits=limits,
                 now=moment,
+                on_retry=on_retry,
             )
         except LLMQuotaExhausted as exc:
             report.stopped_early = f"quota exhausted at {ticket.get('id')}: {exc}"
@@ -239,6 +248,7 @@ def _one(
     tenant_id: str,
     limits: PolicyLimits,
     now: datetime,
+    on_retry: Callable[[str, int, PortError], None] | None = None,
 ) -> TicketResult:
     want = ticket["expected_assessment"]
     order_ref = None if ticket["order_ref"] is None else str(ticket["order_ref"])
@@ -260,22 +270,70 @@ def _one(
         "want_lines": tuple(want["line_item_ids"]),
     }
 
-    try:
-        assessment = investigator.assess(
-            CaseFile(
-                tenant_id=tenant_id,
-                customer_ref=customer_ref,
-                order_ref=order_ref,
-                order=order,
-                shipment_events=events,
-            ),
-            TicketText(subject=str(ticket["subject"]), body=str(ticket["body"])),
-        )
-    except LLMQuotaExhausted:
-        # The one error the caller handles rather than records: there is no
-        # point asking the next twenty-nine tickets the same question.
-        raise
-    except PortError as exc:
+    case_file = CaseFile(
+        tenant_id=tenant_id,
+        customer_ref=customer_ref,
+        order_ref=order_ref,
+        order=order,
+        shipment_events=events,
+    )
+    text = TicketText(subject=str(ticket["subject"]), body=str(ticket["body"]))
+
+    # **Retried, because the thing being measured retries.** `run_assess`
+    # gives a ticket `MAX_ATTEMPTS` goes at the model and only fails it after
+    # the last one, so a harness that gives up after a single
+    # `LLMUnavailable` does not measure the system -- it measures one call of
+    # it, and scores the free tier's bad minutes as the model's mistakes.
+    #
+    # It is not hypothetical. Gemini's free endpoint answers this prompt in
+    # about a second most of the time and then, on perhaps half the calls at a
+    # busy hour, sends a few hundred bytes and stalls for minutes before
+    # producing the same seventy-token answer. Abandoning such a call on the
+    # deadline and asking again is what the worker does, and it usually comes
+    # back at once.
+    #
+    # Only `LLMUnavailable` is retried. A quota refusal ends the run, and bad
+    # output (`LLMInvalidOutput`) is the model's answer -- asking twice for a
+    # schema it just broke would flatter the score.
+    assessment = None
+    attempts = 0
+    last_unavailable: PortError | None = None
+    while attempts < MAX_ATTEMPTS:
+        attempts += 1
+        try:
+            assessment = investigator.assess(case_file, text)
+            break
+        except LLMQuotaExhausted:
+            # The one error the caller handles rather than records: there is no
+            # point asking the next twenty-nine tickets the same question.
+            raise
+        except LLMUnavailable as exc:
+            last_unavailable = exc
+            if on_retry is not None and attempts < MAX_ATTEMPTS:
+                on_retry(str(ticket["id"]), attempts, exc)
+            continue
+        except PortError as exc:
+            tokens_in, tokens_out, latency_ms = _cost(investigator)
+            return TicketResult(
+                **blank,
+                got_claim=None,
+                got_outcome=None,
+                got_amount_paise=None,
+                got_lines=(),
+                claim_ok=False,
+                outcome_ok=False,
+                amount_ok=False,
+                lines_ok=False,
+                fully_correct=False,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                latency_ms=latency_ms,
+                attempts=attempts,
+                error=f"{exc.__class__.__name__}: {exc}",
+            )
+
+    if assessment is None:
+        exc = last_unavailable
         tokens_in, tokens_out, latency_ms = _cost(investigator)
         return TicketResult(
             **blank,
@@ -291,7 +349,8 @@ def _one(
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             latency_ms=latency_ms,
-            error=f"{exc.__class__.__name__}: {exc}",
+            attempts=attempts,
+            error=f"{exc.__class__.__name__}: {exc} (gave up after {attempts} attempts)",
         )
 
     tokens_in, tokens_out, latency_ms = _cost(investigator)
@@ -334,6 +393,7 @@ def _one(
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         latency_ms=latency_ms,
+        attempts=attempts,
     )
 
 

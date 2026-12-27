@@ -116,6 +116,15 @@ class OpenAICompatGateway:
             headers={
                 "Authorization": f"Bearer {self._api_key}",
                 "Content-Type": "application/json",
+                # **No compression, so the deadline below can be enforced.**
+                # The deadline is checked between network reads, and with
+                # `gzip` the thing being iterated is the decoder's output, not
+                # the socket's: a server that dribbles compressed bytes yields
+                # no decoded chunk for minutes, the loop never comes round, and
+                # the deadline never fires. Identity encoding costs a few
+                # kilobytes a call on a ~900-byte reply and buys a timeout that
+                # means what it says.
+                "Accept-Encoding": "identity",
             },
             # Per-request timeouts come from `StructuredRequest.timeout_s`;
             # this is only the floor for the health probe.
@@ -173,16 +182,63 @@ class OpenAICompatGateway:
 
         body = self._body(request)
         started = time.monotonic()
+        deadline = started + request.timeout_s
+
+        # Streamed, and read against a wall-clock deadline, because **a read
+        # timeout is not a deadline.** httpx applies `timeout` per socket
+        # operation: it bounds the wait *between* bytes, not the total. This
+        # endpoint sends something often enough to keep resetting that clock,
+        # so a 30-second timeout did not stop two calls that took **241
+        # seconds each** -- measured, on the step-7 run, with
+        # `reasoning_effort: minimal` set and about seventy output tokens
+        # returned.
+        #
+        # That matters beyond latency. `Deps.lease_seconds` is 120 by default,
+        # so a four-minute call outlives the lease on the stage making it, and
+        # another worker may claim a stage that is still in flight. Nothing is
+        # paid twice -- the reservation and the idempotency key see to that --
+        # but a port field named `timeout_s` has to mean the thing it says, and
+        # M8's p95 is meaningless if a call can run for as long as it likes.
+        #
+        # The bound this gives, stated exactly: a call returns or raises within
+        # `2 * timeout_s`. The loop below catches a server that keeps sending
+        # at the deadline; a server that sends *nothing* never comes round the
+        # loop at all, and is caught instead by httpx's read timeout, which
+        # fires `timeout_s` after the last byte. Worst case is therefore one
+        # deadline plus one read window. At the 30 seconds `single_pass` asks
+        # for that is a minute, inside the 120-second lease.
         try:
-            response = self._client.post(
-                "chat/completions", json=body, timeout=request.timeout_s
-            )
+            with self._client.stream(
+                "POST", "chat/completions", json=body, timeout=request.timeout_s
+            ) as response:
+                collected = bytearray()
+                # One yield per network read, which is what the deadline has
+                # to be measured against -- and the reason `start` asks for
+                # identity encoding. `iter_bytes` passes each raw chunk through
+                # the content decoder, and with no encoding to undo that
+                # decoder is the identity, so a chunk out is a read in. Under
+                # `gzip` it would not be, and the loop would not come round.
+                # (`iter_raw` would say this in the code rather than in a
+                # comment, but it refuses a response whose content is already
+                # in hand, which is every `MockTransport` in the tests.)
+                for chunk in response.iter_bytes():
+                    collected += chunk
+                    if time.monotonic() > deadline:
+                        raise LLMUnavailable(
+                            f"{self.model}: no complete answer within "
+                            f"{request.timeout_s:g}s (read {len(collected)} bytes). "
+                            f"A read timeout only bounds the wait between bytes, so this "
+                            f"is enforced here instead"
+                        )
+                status = response.status_code
+                headers = response.headers
+            text = collected.decode("utf-8", errors="replace")
         except httpx.HTTPError as exc:
             raise LLMUnavailable(f"{self.model}: {_describe(exc)}") from exc
         latency_ms = int((time.monotonic() - started) * 1000)
 
-        self._raise_for_status(response)
-        return self._reply(response, request, latency_ms)
+        self._raise_for_status(status, headers, text)
+        return self._reply(text, request, latency_ms)
 
     def _body(self, request: StructuredRequest) -> dict[str, Any]:
         """The request, with the three kinds of text kept apart.
@@ -228,15 +284,16 @@ class OpenAICompatGateway:
             },
         }
 
-    def _raise_for_status(self, response: httpx.Response) -> None:
-        status = response.status_code
+    def _raise_for_status(
+        self, status: int, headers: httpx.Headers, text: str
+    ) -> None:
         if status < 400:
             return
 
-        detail = _trim(response.text)
+        detail = _trim(text)
         if status == 429:
             raise LLMQuotaExhausted(
-                f"{self.model}: {detail}", resets_at=_resets_at(response)
+                f"{self.model}: {detail}", resets_at=_resets_at(headers, text)
             )
         if status in _TRANSIENT:
             raise LLMUnavailable(f"{self.model}: {status} {detail}")
@@ -251,12 +308,14 @@ class OpenAICompatGateway:
         raise LLMUnavailable(f"{self.model}: {status} {detail}")
 
     def _reply(
-        self, response: httpx.Response, request: StructuredRequest, latency_ms: int
+        self, text: str, request: StructuredRequest, latency_ms: int
     ) -> StructuredReply:
         try:
-            payload = response.json()
+            payload = json.loads(text)
         except ValueError as exc:
             raise LLMInvalidOutput(f"{self.model}: reply was not JSON") from exc
+        if not isinstance(payload, dict):
+            raise LLMInvalidOutput(f"{self.model}: reply was not a JSON object")
 
         choices = payload.get("choices") or []
         if not choices:
@@ -301,30 +360,38 @@ class OpenAICompatGateway:
             )
 
         usage = payload.get("usage") or {}
+        # Thinking is billed as output, and the compatibility layer reports it
+        # separately from `completion_tokens`. M7 counts what the allowance is
+        # spent on, so the two are added rather than the larger one ignored --
+        # on the step-7 run some answers returned about seventy visible output
+        # tokens after minutes of work, and a count that left the reasoning out
+        # would have reported those as cheap.
+        details = usage.get("completion_tokens_details") or {}
+        thought = max(int(details.get("reasoning_tokens", 0) or 0), 0)
         return StructuredReply(
             data=data,
             model_id=str(payload.get("model") or self.model),
             tokens_in=max(int(usage.get("prompt_tokens", 0) or 0), 0),
-            tokens_out=max(int(usage.get("completion_tokens", 0) or 0), 0),
+            tokens_out=max(int(usage.get("completion_tokens", 0) or 0), 0) + thought,
             latency_ms=latency_ms,
         )
 
 
-def _resets_at(response: httpx.Response) -> datetime | None:
+def _resets_at(headers: httpx.Headers, text: str) -> datetime | None:
     """When the provider says it is worth trying again, if it says.
 
     Two places carry it: the standard `Retry-After` header, and Google's own
     `retryDelay` inside the error details. Neither is guaranteed, and the
     stage has a 15-minute default for when there is nothing to read.
     """
-    header = response.headers.get("retry-after")
+    header = headers.get("retry-after")
     if header:
         try:
             return datetime.now(tz=UTC) + timedelta(seconds=float(header))
         except ValueError:
             pass
 
-    match = _DELAY.search(response.text)
+    match = _DELAY.search(text)
     if match:
         return datetime.now(tz=UTC) + timedelta(seconds=float(match.group(1)))
     return None

@@ -20,6 +20,7 @@ from pathlib import Path
 from nivaranam.bootstrap import build
 from nivaranam.evaluate import TicketResult, run as run_evaluation
 from nivaranam.pipeline.worker import Worker, drain
+from nivaranam.ports.errors import PortError
 from nivaranam.store import audit
 from nivaranam.store.db import connection
 from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
@@ -250,7 +251,12 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
             f"outcome {result.want_outcome}->{result.got_outcome}, "
             f"amount {result.want_amount_paise}->{result.got_amount_paise}"
         )
-        print(f"  {mark} {result.id:8} {detail}")
+        again = "" if result.attempts == 1 else f" [{result.attempts} attempts]"
+        print(f"  {mark} {result.id:8} {detail}{again}")
+
+    def retrying(ticket_id: str, attempt: int, exc: PortError) -> None:
+        """Say it out loud. A retried call is spent allowance, not a free fix."""
+        print(f"  ..   {ticket_id:8} attempt {attempt} gave up, retrying: {exc}")
 
     with connection(database_url()) as conn:
         report = run_evaluation(
@@ -264,6 +270,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
             prompt_version=system.deps.prompt_version,
             requests_per_minute=args.rpm,
             on_ticket=say,
+            on_retry=retrying,
         )
     system.close()
 

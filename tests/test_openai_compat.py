@@ -510,3 +510,151 @@ def test_masking_shows_enough_to_tell_two_keys_apart_and_not_enough_to_use_one()
     assert KEY not in shown
     assert shown.startswith("AIza")
     assert masked("short") == "***"
+
+
+# --- the deadline ------------------------------------------------------------
+#
+# Added after the step-7 run, which is where the defect showed up: two of the
+# first six calls took **241 seconds each** with `timeout_s` set to 30. httpx
+# applies `timeout` per socket operation -- it bounds the wait *between* bytes,
+# not the total -- and this endpoint sends something often enough to keep
+# resetting that clock. A read timeout is not a deadline.
+
+
+class SlowDribble(httpx.BaseTransport):
+    """A server that keeps the connection warm and never finishes in time.
+
+    This is the shape that defeated the read timeout: every chunk arrives
+    promptly, so no single read ever waits long enough to trip, and the total
+    runs as long as the server likes. The chunks here arrive instantly and the
+    clock is advanced by a fake, so the test is fast and deterministic.
+    """
+
+    def __init__(self, chunks: int = 100) -> None:
+        self.chunks = chunks
+        self.reads = 0
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_Dribble(self))
+
+
+class _Dribble(httpx.SyncByteStream):
+    """A body that arrives one harmless byte at a time, then the real answer."""
+
+    def __init__(self, transport: "SlowDribble") -> None:
+        self.transport = transport
+
+    def __iter__(self):
+        for _ in range(self.transport.chunks):
+            self.transport.reads += 1
+            yield b" "
+        yield json.dumps(completion()).encode()
+
+
+def test_a_server_that_dribbles_is_cut_off_at_the_deadline(monkeypatch) -> None:
+    """The measured defect, as a test that does not need four minutes to run."""
+    clock = iter([0.0] + [i * 10.0 for i in range(1, 500)])
+    monkeypatch.setattr(
+        "nivaranam.adapters.openai_compat.time.monotonic", lambda: next(clock)
+    )
+    transport = SlowDribble()
+    adapter = OpenAICompatGateway(KEY, MODEL, transport=transport)
+    adapter.start()
+    try:
+        with pytest.raises(LLMUnavailable) as raised:
+            adapter.complete(a_request())
+    finally:
+        adapter.close()
+
+    assert "within 9s" in str(raised.value)
+    assert "read timeout only bounds the wait between bytes" in str(raised.value)
+    assert transport.reads < transport.chunks, "it kept reading past the deadline"
+
+
+def test_a_prompt_answer_is_not_cut_off(monkeypatch) -> None:
+    """The deadline must not fire on a call that finished in time.
+
+    Without this the test above passes with a deadline of zero, which would
+    mean no call ever succeeds.
+    """
+    adapter = gateway(replies(httpx.Response(200, json=completion())))
+    try:
+        reply = adapter.complete(a_request())
+    finally:
+        adapter.close()
+
+    assert reply.data == {"claim_type": "not_delivered"}
+
+
+def test_the_deadline_is_the_timeout_the_caller_asked_for(monkeypatch) -> None:
+    clock = iter([0.0, 0.0, 100.0, 100.0])
+    monkeypatch.setattr(
+        "nivaranam.adapters.openai_compat.time.monotonic", lambda: next(clock)
+    )
+    adapter = OpenAICompatGateway(KEY, MODEL, transport=SlowDribble())
+    adapter.start()
+    try:
+        with pytest.raises(LLMUnavailable, match="within 55s"):
+            adapter.complete(a_request(timeout_s=55.0))
+    finally:
+        adapter.close()
+
+
+# --- thinking is billed as output, and reported separately ------------------
+
+
+def test_reasoning_tokens_are_counted_towards_what_the_run_spent() -> None:
+    """Thinking is billed as output and the compat layer reports it apart.
+
+    On the step-7 run some answers came back with about seventy visible output
+    tokens after minutes of work. A count that read only `completion_tokens`
+    would report those as cheap, and M7 is what decides when the free tier has
+    run out.
+    """
+    body = completion()
+    body["usage"] = {
+        "prompt_tokens": 900,
+        "completion_tokens": 70,
+        "completion_tokens_details": {"reasoning_tokens": 2048},
+    }
+
+    adapter = gateway(replies(httpx.Response(200, json=body)))
+    try:
+        reply = adapter.complete(a_request())
+    finally:
+        adapter.close()
+
+    assert reply.tokens_in == 900
+    assert reply.tokens_out == 70 + 2048
+
+
+def test_a_reply_without_a_details_block_counts_what_it_has() -> None:
+    adapter = gateway(replies(httpx.Response(200, json=completion())))
+    try:
+        assert adapter.complete(a_request()).tokens_out == 24
+    finally:
+        adapter.close()
+
+
+def test_the_request_asks_for_no_compression_so_the_deadline_can_be_enforced() -> None:
+    """Half of the deadline fix is invisible without this.
+
+    The deadline is checked between network reads. Under `gzip` the thing
+    being iterated is the decoder's output rather than the socket's, so a
+    server dribbling compressed bytes yields no chunk for minutes, the loop
+    never comes round, and the deadline silently stops existing. Asking for
+    identity encoding is what keeps the raw iteration honest -- and nothing
+    else in the adapter would fail if this header went away.
+    """
+    seen: dict[str, str] = {}
+
+    def capture(request: httpx.Request) -> httpx.Response:
+        seen.update(request.headers)
+        return httpx.Response(200, json=completion())
+
+    gateway = OpenAICompatGateway(MODEL, KEY, transport=httpx.MockTransport(capture))
+    gateway.start()
+    gateway.complete(a_request())
+    gateway.close()
+
+    assert seen.get("accept-encoding") == "identity"
