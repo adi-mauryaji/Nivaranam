@@ -21,7 +21,7 @@ longer reach into a database someone is demonstrating.
 
 import os
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
@@ -188,7 +188,12 @@ def budget_today(conn: DbConnection, *, tenant_id: str = TENANT) -> int:
     with conn.cursor() as cur:
         cur.execute(
             "select unprovable_refunded_paise from daily_budget where tenant_id = %s and day = %s",
-            (tenant_id, date.today()),
+            # UTC, the same day `reserve_refund` and `rebuild` both use. This
+            # helper asked `date.today()` and so read a different row from the
+            # one the system had written for the 5.5 hours either side of local
+            # midnight in IST -- which is how that defect was finally noticed,
+            # at 00:24.
+            (tenant_id, datetime.now(tz=UTC).date()),
         )
         row = cur.fetchone()
     return int(row["unprovable_refunded_paise"]) if row else 0

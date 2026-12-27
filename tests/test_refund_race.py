@@ -14,6 +14,7 @@ ledger can.
 """
 
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
@@ -415,3 +416,78 @@ def test_a_line_already_refunded_is_refused_and_not_a_crash(db: DbConnection) ->
 
     # And the refusal left the ledger exactly where the first refund put it.
     assert ledger(db)["refunded_paise"] == 100_000
+
+
+# --- which day the money is counted against -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "zone",
+    ["Pacific/Kiritimati", "Pacific/Midway"],
+    ids=["fourteen-hours-ahead-of-utc", "eleven-hours-behind"],
+)
+def test_the_budget_day_is_utc_whatever_timezone_the_process_runs_in(
+    db: DbConnection, zone: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S2's daily cap must be counted against the day the auditor reads.
+
+    `rebuild.py` buckets a refund by `(created_at at time zone 'UTC')::date`
+    and says in its docstring that the day is taken in UTC "so a refund does
+    not land in two different days depending on who asks". `reserve_refund`
+    was asking `date.today()`, which answers in whatever zone the process runs
+    in. On a laptop in IST the two disagreed from 00:00 to 05:30 every night:
+    a budget row opened for tomorrow while the refund counted into it carried
+    today's UTC date.
+
+    That is S2's unprovable store cap resetting five and a half hours early --
+    spend the allowance, wait for local midnight, spend it again inside one
+    UTC day, which is the bound M1 reports as this project's worst case.
+
+    Two zones, because one is not enough to be sure of catching it.
+    `Pacific/Kiritimati` is UTC+14, so its date runs ahead of UTC's from 10:00
+    UTC onwards; `Pacific/Midway` is UTC-11 and runs behind until 11:00 UTC.
+    Between them every hour is covered, so one of the two always disagrees
+    with UTC -- whatever time of day the suite happens to run.
+    """
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        seed_store(db, captured_paise=FULL)
+        decision_id = seed_decision(db, seed_ticket(db), amount_paise=20_000)
+
+        result = reserve_refund(
+            db,
+            tenant_id=TENANT,
+            order_ref=ORDER,
+            customer_ref=CUSTOMER,
+            decision_id=decision_id,
+            amount_paise=20_000,
+            currency="INR",
+            money_mode="simulated",
+            lines=(RefundLine(line_id="L1", amount_paise=20_000),),
+            idempotency_key="key-utc-day",
+            unprovable=True,
+        )
+        db.commit()
+        assert result.reservation is Reservation.RESERVED
+
+        with db.cursor() as cur:
+            cur.execute(
+                "select b.day as budget_day,"
+                "       (r.created_at at time zone 'UTC')::date as refund_day "
+                "from refund r "
+                "join daily_budget b on b.tenant_id = r.tenant_id "
+                "where r.idempotency_key = %s",
+                ("key-utc-day",),
+            )
+            row = cur.fetchone()
+    finally:
+        monkeypatch.delenv("TZ", raising=False)
+        time.tzset()
+
+    assert row is not None, "the unprovable refund opened no budget row at all"
+    assert row["budget_day"] == row["refund_day"], (
+        f"running in {zone}, the cap was counted against {row['budget_day']} while the "
+        f"refund is stamped {row['refund_day']}. The auditor reads the refund's day, so "
+        f"S2's daily cap would reset on the machine's clock instead of UTC."
+    )

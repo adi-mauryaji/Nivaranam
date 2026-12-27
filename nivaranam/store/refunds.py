@@ -16,7 +16,7 @@ in `tests/test_refund_race.py`, not asserted here.
 """
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from enum import Enum
 
 import psycopg
@@ -84,7 +84,24 @@ def reserve_refund(
     its `ROLLBACK TO SAVEPOINT`, which is valid, and the handler then runs on a
     connection it can still use. Found by M1 (ADR-025).
     """
-    day = today or date.today()
+    # **UTC, not the machine's timezone.** `rebuild.py` buckets a refund by
+    # `(created_at at time zone 'UTC')::date` and says in its own docstring
+    # that the day is taken in UTC "so a refund does not land in two different
+    # days depending on who asks" -- and this line, the only writer, was
+    # asking `date.today()`, which answers in whatever zone the process runs
+    # in. On a laptop in IST the two disagree from 00:00 to 05:30 every night:
+    # `reserve_refund` opens a budget row for tomorrow while the refund it is
+    # counting is stamped with today's UTC date.
+    #
+    # That is S2's daily store cap resetting five and a half hours early. A
+    # store could spend its whole unprovable allowance, wait for local
+    # midnight, and spend it again inside the same UTC day -- which is the
+    # bound M1 reports as the project's worst case. `nivaranam rebuild --check`
+    # would also have disagreed every night.
+    #
+    # Found by a test that had passed all day and failed at 00:24 IST, not by
+    # reading. The caller may still pass `today` explicitly; nothing does.
+    day = today or datetime.now(tz=UTC).date()
 
     try:
         return _reserve(
