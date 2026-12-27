@@ -3,7 +3,12 @@ name = "nivaranam"
 version = "0.0.0"
 description = "Resolves e-commerce refund and dispute tickets inside money limits it cannot override"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "psycopg[binary,pool]==3.3.11",
+]
+
+[project.scripts]
+nivaranam = "nivaranam.cli:main"
 
 [dependency-groups]
 dev = [
@@ -21,7 +26,10 @@ module-root = ""
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers --strict-config"
-markers = ["slow: generative or subprocess tests that take seconds, not milliseconds"]
+markers = [
+    "slow: generative or subprocess tests that take seconds, not milliseconds",
+    "db: needs the PostgreSQL 18 container (docker compose up -d db)",
+]
 
 [tool.pyright]
 venvPath = "."

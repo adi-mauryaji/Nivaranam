@@ -1,0 +1,34 @@
+# PostgreSQL 18 for local development.
+#
+# Bound to 127.0.0.1 only: the local-free profile has no login, and the
+# blueprint refuses to start if it is reachable from anywhere else.
+# Port 5433 on the host so a PostgreSQL already installed on 5432 is untouched.
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: nivaranam
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nivaranam-local-only}
+      POSTGRES_DB: nivaranam
+      # Money correctness does not depend on this, but a deterministic server
+      # timezone keeps `date` columns (the S2 daily budget) from shifting.
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      # PostgreSQL 18+ images want the mount at /var/lib/postgresql, NOT at
+      # .../data. The image refuses to start on the older convention: in 18+ it
+      # stores data in a major-version subdirectory so `pg_upgrade --link` works
+      # without crossing a mount boundary (docker-library/postgres#1259).
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nivaranam -d nivaranam"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  db-data:

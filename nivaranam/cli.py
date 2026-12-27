@@ -1,0 +1,124 @@
+"""`nivaranam <command>`.
+
+The only place that reads the environment, standing in for the composition
+root until bootstrap.py arrives in step 4. Keeping that rule from the start is
+what lets `nivaranam check` print the resolved configuration and be believed.
+"""
+
+import argparse
+import os
+import sys
+
+from nivaranam.store.db import connection
+from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
+from nivaranam.store.rebuild import rebuild
+
+ENV_DATABASE_URL = "NIVARANAM_DATABASE_URL"
+
+
+def database_url() -> str:
+    url = os.environ.get(ENV_DATABASE_URL)
+    if not url:
+        raise SystemExit(
+            f"{ENV_DATABASE_URL} is not set. Copy .env.example to .env, or export it:\n"
+            f"  export {ENV_DATABASE_URL}="
+            f"postgresql://nivaranam:...@127.0.0.1:5433/nivaranam"
+        )
+    return url
+
+
+def mask(url: str) -> str:
+    """Hide the password. `nivaranam check` prints this."""
+    if "@" not in url or "://" not in url:
+        return url
+    scheme, rest = url.split("://", 1)
+    creds, host = rest.rsplit("@", 1)
+    user = creds.split(":", 1)[0]
+    return f"{scheme}://{user}:***@{host}"
+
+
+def cmd_migrate(args: argparse.Namespace) -> int:
+    with connection(database_url()) as conn:
+        try:
+            done = apply_pending(conn)
+        except MigrationDrift as exc:
+            print(f"migration drift: {exc}", file=sys.stderr)
+            return 1
+        conn.commit()
+
+    if done:
+        for filename in done:
+            print(f"applied {filename}")
+    else:
+        print("already up to date")
+    return 0
+
+
+def cmd_rebuild(args: argparse.Namespace) -> int:
+    with connection(database_url()) as conn:
+        report = rebuild(conn, check_only=args.check)
+
+    if report.agrees:
+        print("every derived counter agrees with its source rows")
+        return 0
+
+    for disagreement in report.disagreements:
+        print(disagreement, file=sys.stderr)
+
+    if args.check:
+        print(
+            f"\n{len(report.disagreements)} counter(s) disagree. Stop the worker, then run "
+            f"`nivaranam rebuild` without --check.",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"\nrepaired {report.repaired} counter(s)")
+    return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """What is this system actually configured to do?"""
+    url = database_url()
+    print(f"database        {mask(url)}")
+
+    with connection(url) as conn:
+        print(f"migrations      {', '.join(applied(conn)) or 'none applied'}")
+        with conn.cursor() as cur:
+            cur.execute("select version() as v")
+            row = cur.fetchone()
+            print(f"server          {row['v'].split(' on ')[0] if row else 'unknown'}")
+            # M14, printed by this command per the blueprint's measurement plan.
+            cur.execute("select count(*) as n from tenant where money_mode = 'live'")
+            row = cur.fetchone()
+            print(f"live stores     {row['n'] if row else 0}")
+            cur.execute("select count(*) as n from ticket where data_origin = 'real'")
+            row = cur.fetchone()
+            print(f"real tickets    {row['n'] if row else 0}")
+
+    print("profile         local-free (money_mode=simulated; no refund gateway built yet)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="nivaranam")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("migrate", help="apply pending .sql migrations").set_defaults(func=cmd_migrate)
+
+    rebuild_parser = sub.add_parser("rebuild", help="recompute derived counters")
+    rebuild_parser.add_argument(
+        "--check",
+        action="store_true",
+        help="change nothing; exit non-zero if any counter disagrees with its source rows",
+    )
+    rebuild_parser.set_defaults(func=cmd_rebuild)
+
+    sub.add_parser("check", help="print the resolved configuration").set_defaults(func=cmd_check)
+
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
