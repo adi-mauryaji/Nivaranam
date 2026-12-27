@@ -160,7 +160,22 @@ def decide(
             return answer(Outcome.HUMAN, "needs_review", findings=(s5,))
         if assessment.claim_type in INFORM_ONLY:
             return answer(Outcome.INFORM, f"inform_{assessment.claim_type.value}")
-        return answer(Outcome.HUMAN, "unclassified_ticket")
+        # The note is not decoration. Every other `deny` and `human` in this
+        # function carries either a rule that fired or a record note, and this
+        # one path returned neither: a reviewer opened the ticket, was told to
+        # look at it, and was told nothing about why. Found by hand-labelling
+        # T-54 of the frozen hundred, which is a five-word ticket that reaches
+        # exactly here. `proof.detail` is used rather than a fresh sentence so
+        # the reason still comes from the proof table, as it does on the two
+        # branches below.
+        return answer(
+            Outcome.HUMAN,
+            "unclassified_ticket",
+            findings=_note(
+                "proof",
+                f"{proof.detail}, and the ticket states no claim the records can settle",
+            ),
+        )
 
     if proof.status is ProofStatus.NEEDS_HUMAN:
         # The records show a problem they cannot size. No rule fired and no

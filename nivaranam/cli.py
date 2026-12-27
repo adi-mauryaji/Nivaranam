@@ -26,7 +26,7 @@ from nivaranam.store.db import connection
 from nivaranam.store.import_csv import RefusedToImport, import_files
 from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
 from nivaranam.store.rebuild import rebuild
-from nivaranam.store.seed import DEV_TICKETS, RefusedToSeed, seed
+from nivaranam.store.seed import SETS, RefusedToSeed, TicketSet, seed
 from nivaranam.web.api import create_app
 
 ENV_DATABASE_URL = "NIVARANAM_DATABASE_URL"
@@ -121,16 +121,45 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_set_argument(parser: argparse.ArgumentParser) -> None:
+    """`--set dev|test`, with `dev` the default everywhere.
+
+    The default is the tuned-against set on purpose: a command that seeds or
+    scores the frozen hundred has to say so out loud, because the whole value
+    of that set is that nothing happens to it by accident.
+    """
+    parser.add_argument(
+        "--set",
+        dest="ticket_set",
+        choices=sorted(SETS),
+        default="dev",
+        help="which labelled set: dev (30 development tickets, tuned against) or "
+        "test (the frozen 100, Phase 1's measurement set)",
+    )
+
+
+def _ticket_set(args: argparse.Namespace) -> TicketSet:
+    return SETS[getattr(args, "ticket_set", "dev")]
+
+
 def cmd_seed(args: argparse.Namespace) -> int:
-    """Load the invented store and the 30 labelled development tickets."""
+    """Load one labelled set: its store, its tickets and its refund history.
+
+    `--set dev` is the 30 development tickets in `t-dev`; `--set test` is the
+    frozen hundred in `t-test`. They are different tenants so that neither can
+    move a figure the other's labels assume, and the set is printed because
+    "seeded 95 orders" reads the same for either.
+    """
+    ticket_set = _ticket_set(args)
     with connection(database_url()) as conn:
         try:
-            report = seed(conn)
+            report = seed(conn, ticket_set=ticket_set)
         except RefusedToSeed as exc:
             print(f"refused to seed: {exc}", file=sys.stderr)
             return 1
         conn.commit()
 
+    print(f"set               {report.set_name}")
     print(f"tenant            {report.tenant_id}")
     print(f"orders            {report.orders}")
     print(f"tickets           {report.tickets}")
@@ -236,21 +265,31 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_evaluate(args: argparse.Namespace) -> int:
-    """Run the labelled development tickets through the configured investigator.
+    """Run a labelled set through the configured investigator.
 
-    This is step 7's done-condition and, later, M3 to M8. It composes the real
-    system, so what it measures is what `nivaranam run` would do with the same
-    configuration -- not a copy of the pipeline assembled for measuring.
+    This is step 7's done-condition on `--set dev` and Phase 1's M3 to M8 on
+    `--set test`. It composes the real system, so what it measures is what
+    `nivaranam run` would do with the same configuration -- not a copy of the
+    pipeline assembled for measuring.
 
     The score is printed next to the keyword baseline on purpose. The number
     that decides whether the model has earned its place is the gap between the
     two, not the model's figure on its own (blueprint Phase 1).
+
+    **The set carries its own tenant and its own policy version**, and both are
+    pushed into the composition as overrides rather than being assumed. Scoring
+    the frozen hundred against `t-dev`'s records would read every order as
+    missing and report a hundred denials as the model's fault.
     """
-    tickets = json.loads(Path(DEV_TICKETS).read_text(encoding="utf-8"))["tickets"]
+    ticket_set = _ticket_set(args)
+    tickets = json.loads(ticket_set.tickets.read_text(encoding="utf-8"))["tickets"]
     if args.limit:
         tickets = tickets[: args.limit]
 
-    overrides: dict[str, object] = {}
+    overrides: dict[str, object] = {
+        "tenant_id": ticket_set.tenant_id(),
+        "policy_version": ticket_set.policy_version(),
+    }
     if args.investigator:
         overrides["investigator"] = args.investigator
     if args.record:
@@ -268,8 +307,12 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         gateway_name += " (recording)"
 
     print(
-        f"evaluating {len(tickets)} ticket(s): investigator={settings.investigator} "
-        f"gateway={gateway_name} model={settings.llm_model} prompt={system.deps.prompt_version}"
+        f"evaluating the {ticket_set.name} set: {len(tickets)} ticket(s), "
+        f"tenant={settings.tenant_id} policy={settings.policy_version}"
+    )
+    print(
+        f"  investigator={settings.investigator} gateway={gateway_name} "
+        f"model={settings.llm_model} prompt={system.deps.prompt_version}"
     )
     if args.rpm:
         print(f"pacing at {args.rpm} request(s) a minute")
@@ -477,9 +520,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     rebuild_parser.set_defaults(func=cmd_rebuild)
 
-    sub.add_parser(
-        "seed", help="load the development store and the 30 labelled tickets"
-    ).set_defaults(func=cmd_seed)
+    seed_parser = sub.add_parser(
+        "seed", help="load a labelled set: its store, its tickets and its history"
+    )
+    _add_set_argument(seed_parser)
+    seed_parser.set_defaults(func=cmd_seed)
 
     sub.add_parser(
         "check", help="compose the system and print what it resolved"
@@ -508,8 +553,9 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.set_defaults(func=cmd_run)
 
     evaluate_parser = sub.add_parser(
-        "evaluate", help="score the labelled development tickets against their hand labels"
+        "evaluate", help="score a labelled set against its hand labels"
     )
+    _add_set_argument(evaluate_parser)
     evaluate_parser.add_argument(
         "--investigator",
         default=None,

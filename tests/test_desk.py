@@ -205,9 +205,9 @@ def test_the_page_says_what_the_ticket_is_waiting_for(client: TestClient, system
     assert "Waiting because" in page
     assert "unclassified_ticket" in page, (
         "the page does not say why this one stopped. `keyword_rules` reads this "
-        "ticket as `other`, which parks it with a reason and no finding -- so "
-        "this is the branch that renders the reason, and a reviewer who is told "
-        "only 'needs a human' is guessing"
+        "ticket as `other`, which parks it as `unclassified_ticket`; the desk "
+        "renders the policy's verdict and then every finding behind it, and a "
+        "reviewer who is told only 'needs a human' is guessing"
     )
 
 

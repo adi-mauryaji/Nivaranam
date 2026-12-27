@@ -88,12 +88,13 @@
   {% endif %}
 
   {# ---- why it stopped here ---- #}
+  {# The policy's own verdict first, then every finding behind it. Showing
+     only the findings dropped the verdict, and showing only the verdict drops
+     the detail a reviewer has to weigh -- so both, always, in that order. #}
   <p class="waiting">
-    <strong>Waiting because:</strong>
+    <strong>Waiting because:</strong> <code>{{ case.reason }}</code>
     {% for finding in case.findings %}
-      <code>{{ finding.code }}</code> {{ finding.detail }}{% if not loop.last %} · {% endif %}
-    {% else %}
-      {{ case.reason }}
+      · <code>{{ finding.code }}</code> {{ finding.detail }}
     {% endfor %}
   </p>
   {% if case.proposed_rupees %}

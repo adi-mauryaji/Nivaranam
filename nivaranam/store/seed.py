@@ -32,9 +32,51 @@ from nivaranam.store import artifacts, tickets
 SEEDS_DIR = Path(__file__).resolve().parents[2] / "seeds"
 SHOP_ORDERS = SEEDS_DIR / "shop_orders.json"
 DEV_TICKETS = SEEDS_DIR / "dev_tickets.json"
+TEST_ORDERS = SEEDS_DIR / "test_orders.json"
+TEST_TICKETS = SEEDS_DIR / "test_tickets.json"
 
 #: The policy the development set was labelled against.
 DEV_POLICY_VERSION = "p0-dev"
+
+
+@dataclass(frozen=True, slots=True)
+class TicketSet:
+    """One labelled set: the records, the tickets, and nothing else.
+
+    There are two, and keeping them apart is the whole point of this type.
+    The 30 **development** tickets are tuned against: they were read, argued
+    with and re-labelled while the policy was being written. The 100 **test**
+    tickets are frozen before the first model run and never tuned on
+    (blueprint 8, "The test set"), so anything that can quietly mix them --
+    one tenant, one pair of files, one default -- is a way for the frozen set
+    to stop meaning what it claims to mean.
+
+    They live in different tenants, which is what actually keeps them apart in
+    the database: S2's daily allowance, S4's refund count and H3's ceiling are
+    all read per tenant, so a decision made against one set cannot move a
+    figure the other set's labels assume.
+    """
+
+    name: str
+    orders: Path
+    tickets: Path
+
+    def tenant_id(self) -> str:
+        """The tenant, read from the orders file, which is where it is stated."""
+        return str(json.loads(self.orders.read_text(encoding="utf-8"))["tenant"]["tenant_id"])
+
+    def policy_version(self) -> str:
+        """The `policy_version` row these labels were written against."""
+        doc = json.loads(self.tickets.read_text(encoding="utf-8"))
+        return str(doc["policy"]["version"])
+
+
+DEV_SET = TicketSet(name="dev", orders=SHOP_ORDERS, tickets=DEV_TICKETS)
+TEST_SET = TicketSet(name="test", orders=TEST_ORDERS, tickets=TEST_TICKETS)
+
+#: By name, for the `--set` argument. `dev` is first because it is the default
+#: everywhere: a command that seeds or scores the frozen hundred has to say so.
+SETS: dict[str, TicketSet] = {s.name: s for s in (DEV_SET, TEST_SET)}
 
 #: Each invented prior refund is this much. Small on purpose: the history is
 #: there to make S4 and S2 count, not to move the ledger around.
@@ -56,6 +98,9 @@ class SeedReport:
     orders: int
     tickets: int
     history_refunds: int
+    #: Which set was loaded. Printed, because "seeded 28 orders" reads the
+    #: same for either set and the two must never be confused.
+    set_name: str = "dev"
 
 
 def _at(now: datetime, days_ago: float | None) -> datetime | None:
@@ -101,6 +146,38 @@ def _policy_version(conn: DbConnection, policy: dict[str, Any]) -> str:
     )
     with conn.cursor() as cur:
         cur.execute(statement, (version, *(policy[column] for column in POLICY_COLUMNS)))
+
+        # **`on conflict do nothing` is silent about disagreement, and now
+        # there are two seed files.** If a second set claims the same version
+        # name with different numbers, the first one seeded wins and every
+        # label in the second is being scored against limits it was not
+        # written for -- with nothing in any output to say so. The row is
+        # append-only, so the only safe answer is to refuse.
+        cur.execute(
+            sql.SQL("select {columns} from policy_version where version = %s").format(
+                columns=sql.SQL(", ").join(sql.Identifier(c) for c in POLICY_COLUMNS)
+            ),
+            (version,),
+        )
+        stored = cur.fetchone()
+
+    if stored is not None:
+        differs = {
+            column: (stored[column], policy[column])
+            for column in POLICY_COLUMNS
+            if str(stored[column]) != str(policy[column])
+        }
+        if differs:
+            detail = ", ".join(
+                f"{column}: stored {was!r}, this file says {wants!r}"
+                for column, (was, wants) in sorted(differs.items())
+            )
+            raise RefusedToSeed(
+                f"policy_version {version!r} already exists with different limits ({detail}). "
+                f"A labelled set must be scored against the limits it was written for, so "
+                f"give this set its own version name rather than reusing one."
+            )
+
     return version
 
 
@@ -513,7 +590,12 @@ def _one_ticket(conn: DbConnection, tenant_id: str, ticket: dict[str, Any]) -> N
     )
 
 
-def seed_store(conn: DbConnection, now: datetime | None = None) -> SeedReport:
+def seed_store(
+    conn: DbConnection,
+    now: datetime | None = None,
+    *,
+    ticket_set: TicketSet = DEV_SET,
+) -> SeedReport:
     """The records a ticket is judged against, and nothing that is judged.
 
     Tenant, policy limits, the `shop` orders, and the prior refunds that give
@@ -530,8 +612,8 @@ def seed_store(conn: DbConnection, now: datetime | None = None) -> SeedReport:
     """
     now = now or datetime.now(tz=UTC)
 
-    orders_doc = json.loads(SHOP_ORDERS.read_text(encoding="utf-8"))
-    tickets_doc = json.loads(DEV_TICKETS.read_text(encoding="utf-8"))
+    orders_doc = json.loads(ticket_set.orders.read_text(encoding="utf-8"))
+    tickets_doc = json.loads(ticket_set.tickets.read_text(encoding="utf-8"))
 
     tenant_id = _tenant(conn, orders_doc["tenant"])
     if str(tickets_doc["tenant_id"]) != tenant_id:
@@ -554,28 +636,35 @@ def seed_store(conn: DbConnection, now: datetime | None = None) -> SeedReport:
         orders=len(orders_doc["orders"]),
         tickets=0,
         history_refunds=history_refunds,
+        set_name=ticket_set.name,
     )
 
 
-def seed_tickets(conn: DbConnection) -> int:
-    """The 30 labelled development tickets, as live work. Safe to run twice.
+def seed_tickets(conn: DbConnection, *, ticket_set: TicketSet = DEV_SET) -> int:
+    """One set's labelled tickets, as live work. Safe to run twice.
 
     Each goes in through `intake`, so each arrives with its six pending stage
     rows and the worker can pick it up -- which is the point of seeding them.
     Needs `seed_store` to have run: the tickets name orders and customers.
     """
-    tickets_doc = json.loads(DEV_TICKETS.read_text(encoding="utf-8"))
+    tickets_doc = json.loads(ticket_set.tickets.read_text(encoding="utf-8"))
     tenant_id = str(tickets_doc["tenant_id"])
     for ticket in tickets_doc["tickets"]:
         _one_ticket(conn, tenant_id, ticket)
     return len(tickets_doc["tickets"])
 
 
-def seed(conn: DbConnection, now: datetime | None = None) -> SeedReport:
-    """Load the development store and the 30 tickets. Safe to run twice.
+def seed(
+    conn: DbConnection,
+    now: datetime | None = None,
+    *,
+    ticket_set: TicketSet = DEV_SET,
+) -> SeedReport:
+    """Load one set's store and its tickets. Safe to run twice.
 
     What `nivaranam seed` runs: a database someone can start the app against
-    and immediately see thirty tickets being worked.
+    and immediately see the set being worked. The default is the development
+    set, so every existing caller and test means what it meant before.
     """
-    report = seed_store(conn, now)
-    return replace(report, tickets=seed_tickets(conn))
+    report = seed_store(conn, now, ticket_set=ticket_set)
+    return replace(report, tickets=seed_tickets(conn, ticket_set=ticket_set))

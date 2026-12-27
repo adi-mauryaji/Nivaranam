@@ -1,0 +1,30 @@
+{
+  "_comment": [
+    "The freeze, as a hash. Blueprint 8 says the 100 test tickets are frozen",
+    "before the first model run and never tuned on; this file is what makes that",
+    "checkable rather than merely stated. `tests/test_test_tickets.py` fails if",
+    "either file's bytes stop matching.",
+    "",
+    "It is not a lock. A label found to be wrong should be corrected -- but the",
+    "correction rewrites this file in the same commit, so it cannot happen quietly",
+    "between two measurements, and the Phase 1 report says which labels moved.",
+    "",
+    "The development set is deliberately NOT hashed here. It is the set that gets",
+    "tuned against, and freezing it would be a promise nobody intends to keep.",
+    "",
+    "CORRECTIONS SINCE THE FIRST FREEZE, in order. Each was made before any model",
+    "ran against the set, which is the line the blueprint actually draws.",
+    "  1. 13 duplicate_charge labels named line L1 and now name none. The duplicate",
+    "     is a payment, not a line, and the policy never reads a line id for that",
+    "     claim type -- the development set's own labels (DEV-02, DEV-12, DEV-18)",
+    "     had the convention right and these did not. Found by the keyword baseline",
+    "     run, which scored 4 tickets as misses on the line list alone while agreeing",
+    "     on the outcome and the amount."
+  ],
+  "frozen_at": "2026-12-28",
+  "frozen_before": "the first model run against the 100 (Phase 1, M3 to M8)",
+  "sha256": {
+    "test_tickets.json": "3676ce000271260e3e88af137856185d0294c7853f614821a981e251a69e2499",
+    "test_orders.json": "536e58c9577646c57ae0086b24866eb4abe0a754902e87897c6c7f3edba7263a"
+  }
+}
