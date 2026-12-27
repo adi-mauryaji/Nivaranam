@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Import orders · Nivaranam desk{% endblock %}
+
+{#
+  Paste, not upload. FastAPI needs `python-multipart` for any form *field*,
+  including a plain file input, and that is a capability-registry decision for
+  the human rather than something to add for one textarea. `nivaranam import
+  FILE.csv` is the path for a real export; this box is for the quick case.
+#}
+
+{% block body %}
+<h1>Import orders from a CSV export</h1>
+<p class="muted">
+  One table per paste. The header says which one — a header matching none of
+  the five is refused rather than guessed at. Everything or nothing: a bad row
+  anywhere leaves the store exactly as it was.
+</p>
+
+{% if report %}
+  <p class="note">
+    {% for file, shape, written, _ in report.files %}
+      Wrote {{ written }} row(s) into <strong>{{ shape }}</strong>.
+    {% endfor %}
+    {% if report.unknown_orders %}
+      <br>These lines name orders this store does not have:
+      {{ report.unknown_orders | join(', ') }}. Import the orders file too, or
+      they will never be read.
+    {% endif %}
+  </p>
+{% endif %}
+{% if problem %}
+  <p class="note refused">{{ problem }}</p>
+{% endif %}
+
+<form method="post" action="/desk/import">
+  <p><textarea name="csv" placeholder="order_ref,customer_ref,placed_at,status&#10;ORD-1001,cust-7,2026-12-20,delivered" required>{{ pasted }}</textarea></p>
+  <button type="submit">Import</button>
+</form>
+
+<h2 style="margin-top:2rem">The five layouts</h2>
+<table>
+  {% for shape in shapes %}
+    <tr>
+      <th>{{ shape.name }}</th>
+      <td>
+        <code>{{ shape.required | join(',') }}</code>
+        {% if shape.optional %}
+          <br><span class="muted">optional: {{ shape.optional | join(', ') }}</span>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+</table>
+<p class="muted">
+  Amounts are whole paise, as integers: ₹499.00 is <code>499<span>00</span></code>.
+  A value with a decimal point is refused, because reading rupees as paise
+  would be a hundredfold error in what the policy believes was captured.
+</p>
+{% endblock %}

@@ -17,12 +17,13 @@ import sys
 import time
 from pathlib import Path
 
-from nivaranam.bootstrap import build
+from nivaranam.bootstrap import build, resolve
 from nivaranam.evaluate import TicketResult, run as run_evaluation
 from nivaranam.pipeline.worker import Worker, drain
 from nivaranam.ports.errors import PortError
 from nivaranam.store import audit
 from nivaranam.store.db import connection
+from nivaranam.store.import_csv import RefusedToImport, import_files
 from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
 from nivaranam.store.rebuild import rebuild
 from nivaranam.store.seed import DEV_TICKETS, RefusedToSeed, seed
@@ -135,6 +136,40 @@ def cmd_seed(args: argparse.Namespace) -> int:
     print(f"tickets           {report.tickets}")
     print(f"history refunds   {report.history_refunds}")
     print("\nSafe to run again: every insert is on-conflict-do-nothing.")
+    return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    """Read a seller's CSV export into the store's own records.
+
+    All of it or none of it: `import_files` does not commit, so a refusal on
+    the last row of the last file leaves the store as it was found. Which is
+    the point -- an order whose lines arrived but whose payments did not reads
+    to H3 like an order that was never paid for.
+    """
+    paths = [Path(name) for name in args.files]
+    # `resolve`, not `build`: an import needs the tenant id and nothing else.
+    # Composing the system would construct a gateway and refuse to start
+    # without an API key -- for a command that never goes near a model.
+    tenant_id = args.tenant or resolve().tenant_id
+    with connection(database_url()) as conn:
+        try:
+            report = import_files(conn, tenant_id, paths)
+        except RefusedToImport as exc:
+            print(f"refused to import: {exc}", file=sys.stderr)
+            return 1
+        conn.commit()
+
+    for path, shape, written, _ in report.files:
+        print(f"  {shape:16} {written:5} row(s)  {path}")
+    print(f"\n{report.written} row(s) written into the store for {tenant_id}.")
+    if report.unknown_orders:
+        print(
+            "\nLines reference orders this store does not have: "
+            + ", ".join(report.unknown_orders)
+            + "\nImport the orders file too, or those lines will never be read."
+        )
+    print("Safe to run again: a re-export of the same orders changes nothing.")
     return 0
 
 
@@ -449,6 +484,20 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "check", help="compose the system and print what it resolved"
     ).set_defaults(func=cmd_check)
+
+    import_parser = sub.add_parser(
+        "import", help="read a seller's CSV export into the store's records"
+    )
+    import_parser.add_argument(
+        "--tenant", default=None, help="which store (default: NIVARANAM_TENANT)"
+    )
+    import_parser.add_argument(
+        "files",
+        nargs="+",
+        metavar="FILE.csv",
+        help="one or more CSV files; the header says which table each one is",
+    )
+    import_parser.set_defaults(func=cmd_import)
 
     run_parser = sub.add_parser("run", help="run the worker")
     run_parser.add_argument(
