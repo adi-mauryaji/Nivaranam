@@ -35,11 +35,14 @@ profiles.local.toml
 !/reports/phase1-single-pass.json
 !/reports/phase1-single-pass-run2.json
 # Same rule, same reason: M9, M11 and M12 with the harness that took them and
-# both passes it cites.
+# the five passes it cites.
 !/reports/load.md
 !/reports/load.py
 !/reports/load-run.json
 !/reports/load-run-stress.json
+!/reports/load-run-model-1.2.json
+!/reports/load-run-model-2.2.json
+!/reports/load-run-model-3.0.json
 # Runtime output: the inbox_log adapter writes one JSON per reply here.
 /var/
 .hypothesis/

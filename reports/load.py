@@ -33,12 +33,16 @@ import statistics
 import subprocess
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import httpx
 import psycopg
 from psycopg.rows import DictRow, dict_row
+
+from nivaranam.bootstrap import build
+from nivaranam.pipeline.worker import Worker
 
 #: Sampled every second. One query, so the sampler cannot itself become the
 #: load it is measuring.
@@ -119,6 +123,31 @@ def container_memory(container: str) -> dict[str, float]:
     }
 
 
+class SleepsLikeTheModel:
+    """`keyword_rules`' answers at the model's measured latency.
+
+    ADR-066 derived the model's throughput ceiling from M8 instead of
+    measuring it, because 1,199 provider calls would spend twice the free
+    tier's day. This closes that: the wrapped investigator answers exactly as
+    `keyword_rules` does and waits as long as the live run waited, replaying
+    the **recorded per-ticket latencies** from `reports/phase1-single-pass
+    .json` rather than a distribution invented to look like them. The tail is
+    the point -- that file holds a 21,143 ms call -- and an invented
+    lognormal would have smoothed away the one thing worth measuring.
+    """
+
+    def __init__(self, investigator: Any, latencies_ms: list[int], seed: int = 0):
+        self._investigator = investigator
+        self._latencies = latencies_ms
+        self._random = random.Random(seed)
+        self.model_id = f"sleeps-like-{getattr(investigator, 'model_id', 'keyword_rules')}"
+
+    def assess(self, case_file, ticket_text):  # noqa: ANN001, ANN201
+        answer = self._investigator.assess(case_file, ticket_text)
+        time.sleep(self._random.choice(self._latencies) / 1000.0)
+        return answer
+
+
 class Feeder:
     """Posts tickets at a target rate, through the API a real store would use."""
 
@@ -191,6 +220,18 @@ def main() -> int:
     parser.add_argument("--orders", default="seeds/shop_orders.json")
     parser.add_argument("--out", default="reports/load-run.json")
     parser.add_argument("--investigator", default="keyword_rules")
+    parser.add_argument(
+        "--run-worker",
+        action="store_true",
+        help="run the worker inside this process, so its investigator can be wrapped",
+    )
+    parser.add_argument("--threads", type=int, default=4, help="worker threads, with --run-worker")
+    parser.add_argument(
+        "--assess-latency-from",
+        default=None,
+        help="an evaluate report whose rows[].latency_ms the wrapped investigator replays",
+    )
+    parser.add_argument("--inbox-dir", default="var/load-inbox")
     args = parser.parse_args()
 
     seeded = json.loads(Path(args.orders).read_text())
@@ -206,6 +247,41 @@ def main() -> int:
         "postgres": container_memory(args.container),
     }
     print(f"idle: {idle}")
+
+    system = None
+    worker = None
+    if args.run_worker:
+        latencies = [0]
+        if args.assess_latency_from:
+            recorded = json.loads(Path(args.assess_latency_from).read_text())
+            latencies = [int(row["latency_ms"]) for row in recorded["rows"] if row.get("latency_ms")]
+            print(
+                f"replaying {len(latencies)} recorded latencies: "
+                f"min {min(latencies)} ms, max {max(latencies)} ms"
+            )
+        system = build(
+            {
+                "profile": "local-free",
+                "database_url": args.database_url,
+                "investigator": args.investigator,
+                "tenant_id": args.tenant,
+                "store_name": "Dev Store",
+                "inbox_dir": Path(args.inbox_dir),
+                "policy_version": "p0-dev",
+                "worker_threads": args.threads,
+            }
+        )
+        deps = system.deps
+        if args.assess_latency_from:
+            deps = replace(deps, investigator=SleepsLikeTheModel(deps.investigator, latencies))
+        worker = Worker(
+            database_url=args.database_url,
+            deps=deps,
+            tenant_id=args.tenant,
+            threads=args.threads,
+        )
+        worker.start()
+        print(f"worker running in this process: {args.threads} thread(s)")
 
     feeder = Feeder(args.url, orders, args.rate, args.seconds)
     thread = threading.Thread(target=feeder.run, name="feeder", daemon=True)
@@ -246,6 +322,10 @@ def main() -> int:
     finally:
         feeder.stop.set()
         thread.join(timeout=5)
+        if worker is not None:
+            worker.stop()
+        if system is not None:
+            system.close()
 
     busy_postgres = container_memory(args.container)
 
@@ -253,6 +333,9 @@ def main() -> int:
     ages_sorted = sorted(ages)
     summary = {
         "investigator": args.investigator,
+        "assess_latency_from": args.assess_latency_from,
+        "worker": "in-process" if args.run_worker else "separate process",
+        "threads": args.threads if args.run_worker else None,
         "rate_per_second": args.rate,
         "feed_seconds": args.seconds,
         "tickets_accepted": feeder.sent,
