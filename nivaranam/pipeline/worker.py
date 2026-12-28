@@ -20,6 +20,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from nivaranam import settle
 from nivaranam.pipeline.stages import RUNNERS, Deps, StageResult, Verdict
 from nivaranam.store import tickets as queue
 from nivaranam.store.db import DbConnection, connect
@@ -38,6 +39,8 @@ class Counters:
     """What the loop did, for the tests and for `nivaranam check`."""
 
     claimed: int = 0
+    #: Accepted refunds the idle sweep finished, either way (ADR-061).
+    settled: int = 0
     done: int = 0
     skipped: int = 0
     retried: int = 0
@@ -70,6 +73,15 @@ def run_one(conn: DbConnection, deps: Deps, tenant_id: str, counters: Counters) 
     """
     work = queue.claim_next(conn, tenant_id, deps.lease_seconds)
     if work is None:
+        # **The idle moment is where accepted refunds get finished.** A refund
+        # the gateway took and has not finished is work this system still owes
+        # (ADR-061), and it has no stage of its own: the refund stage is done
+        # and its decision is spent. Doing it here rather than in a command a
+        # person must remember means the obligation is met by the process that
+        # is already running, and doing it only when nothing is claimable means
+        # it never competes with a ticket for the provider's rate limit.
+        swept = settle.sweep(conn, deps.gateway, tenant_id)
+        counters.settled += swept.changed()
         return False
 
     counters.claimed += 1

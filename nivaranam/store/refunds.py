@@ -65,6 +65,9 @@ def reserve_refund(
     money_mode: str,
     lines: tuple[RefundLine, ...],
     idempotency_key: str,
+    #: The payment this refund goes back to, recorded rather than re-derived
+    #: so a later `lookup` asks about the same one (ADR-061).
+    payment_ref: str | None = None,
     unprovable: bool = False,
     today: date | None = None,
 ) -> Result:
@@ -115,6 +118,7 @@ def reserve_refund(
             money_mode=money_mode,
             lines=lines,
             idempotency_key=idempotency_key,
+            payment_ref=payment_ref,
             unprovable=unprovable,
             day=day,
         )
@@ -136,6 +140,113 @@ def reserved_for(conn: DbConnection, tenant_id: str, idempotency_key: str) -> in
         return _existing(cur, tenant_id, idempotency_key)
 
 
+@dataclass(frozen=True, slots=True)
+class Unsettled:
+    """A refund the gateway took and has not finished (ADR-061)."""
+
+    refund_id: int
+    tenant_id: str
+    order_ref: str
+    payment_ref: str
+    amount_paise: int
+    idempotency_key: str
+    accepted_at: datetime
+
+
+def state_for_decision(conn: DbConnection, tenant_id: str, decision_id: int) -> str | None:
+    """What happened to the refund this decision produced, if one exists.
+
+    Read by the reply stage, and it is the only fact from outside the
+    decision that a reply is allowed to depend on: `succeeded` earns "we have
+    refunded", `accepted` earns "it is on its way" (ADR-061). `refund` is
+    unique on `decision_id` (H4), so there is at most one row to find.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "select state from refund where tenant_id = %s and decision_id = %s",
+            (tenant_id, decision_id),
+        )
+        row = cur.fetchone()
+    return row["state"] if row is not None else None
+
+
+def claim_unsettled(
+    conn: DbConnection, tenant_id: str, *, older_than_seconds: int, limit: int = 50
+) -> list[Unsettled]:
+    """Accepted refunds worth asking the gateway about again.
+
+    `for update skip locked` for the same reason the stage queue uses it:
+    several worker threads call the settler and each must get its own rows
+    rather than all of them queueing behind the first.
+
+    `older_than_seconds` keeps the settler from asking about a refund created
+    four seconds ago. A provider that answers `pending` is telling us it needs
+    time; spending a request to be told `pending` again is how a sweep becomes
+    a rate limit.
+
+    The payment reference comes from the order's first captured payment, which
+    is the same rule `_payment_to_refund` uses in the stage -- there is no
+    destination to choose, only the payment the money came from.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select id, tenant_id, order_ref, payment_ref, amount_paise,
+                   idempotency_key, settled_at
+              from refund
+             where tenant_id = %s
+               and state = 'accepted'
+               and payment_ref is not null
+               and (settled_at is null or settled_at < now() - make_interval(secs => %s))
+             order by settled_at nulls first
+             limit %s
+               for update skip locked
+            """,
+            (tenant_id, older_than_seconds, limit),
+        )
+
+        return [
+            Unsettled(
+                refund_id=int(row["id"]),
+                tenant_id=row["tenant_id"],
+                order_ref=row["order_ref"],
+                payment_ref=row["payment_ref"],
+                amount_paise=int(row["amount_paise"]),
+                idempotency_key=row["idempotency_key"],
+                accepted_at=row["settled_at"],
+            )
+            for row in cur.fetchall()
+        ]
+
+
+def finish(
+    conn: DbConnection, tenant_id: str, refund_id: int, *, state: str, gateway_ref: str | None
+) -> bool:
+    """Move an accepted refund to what the gateway finally said.
+
+    Only from `accepted`, and the `where` clause says so rather than trusting
+    the caller: a settler racing the refund stage must not overwrite a state
+    the stage has since written.
+
+    Returns whether this call was the one that moved it. **Two workers can
+    reach the same refund** -- `claim_unsettled` takes `for update skip
+    locked` but its lock ends with its transaction, so the claim orders the
+    reads and does not reserve the row. The loser gets `False` here, which is
+    how the caller avoids recording a second event for one failure and
+    counting it twice.
+    """
+    if state not in ("succeeded", "failed"):
+        raise ValueError(f"a settled refund is succeeded or failed, not {state!r}")
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "update refund set state = %s, gateway_ref = coalesce(%s, gateway_ref), "
+            "settled_at = now() where tenant_id = %s and id = %s and state = 'accepted'",
+            (state, gateway_ref, tenant_id, refund_id),
+        )
+        return cur.rowcount == 1
+
+
 def _reserve(
     conn: DbConnection,
     *,
@@ -148,6 +259,7 @@ def _reserve(
     money_mode: str,
     lines: tuple[RefundLine, ...],
     idempotency_key: str,
+    payment_ref: str | None,
     unprovable: bool,
     day: date,
 ) -> Result:
@@ -208,8 +320,8 @@ def _reserve(
 
             cur.execute(
                 "insert into refund (tenant_id, order_ref, decision_id, amount_paise, "
-                "currency, money_mode, state, unprovable, idempotency_key) "
-                "values (%s, %s, %s, %s, %s, %s, 'reserved', %s, %s) returning id",
+                "currency, money_mode, state, unprovable, idempotency_key, payment_ref) "
+                "values (%s, %s, %s, %s, %s, %s, 'reserved', %s, %s, %s) returning id",
                 (
                     tenant_id,
                     order_ref,
@@ -219,6 +331,7 @@ def _reserve(
                     money_mode,
                     unprovable,
                     idempotency_key,
+                    payment_ref,
                 ),
             )
             inserted = cur.fetchone()

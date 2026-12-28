@@ -455,7 +455,7 @@ WRITERS = {
 
 #: Refund statuses that mean money has left, or may have (ADR-010). `failed`
 #: is the only definite release, so it is the only one missing here.
-MONEY_IS_OUT = ("reserved", "succeeded", "unknown")
+MONEY_IS_OUT = ("reserved", "accepted", "succeeded", "unknown")
 
 
 def _orders_with_refunds(cur: Any, tenant_id: str) -> frozenset[str]:

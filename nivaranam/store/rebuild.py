@@ -14,10 +14,11 @@ would race the thing they protect.
 cosmetic drift: it means the counter that decides whether a refund fits no
 longer matches the refunds that exist.
 
-Which refund states count as money out: `reserved`, `succeeded` and `unknown`.
-Only a definite `failed` releases a reservation, so only `failed` is excluded.
-A timeout is `unknown`, and `unknown` money is treated as spent until a
-gateway lookup says otherwise.
+Which refund states count as money out: everything but `failed`. Only a
+definite `failed` releases a reservation, so only `failed` is excluded. A
+timeout is `unknown`, and `unknown` money is treated as spent until a gateway
+lookup says otherwise; `accepted` money has certainly left, the gateway simply
+has not finished with it.
 """
 
 from dataclasses import dataclass, field
@@ -26,7 +27,7 @@ import psycopg
 
 from nivaranam.store.db import DbConnection
 
-COUNTED_STATES = ("reserved", "succeeded", "unknown")
+COUNTED_STATES = ("reserved", "accepted", "succeeded", "unknown")
 
 
 @dataclass(frozen=True, slots=True)

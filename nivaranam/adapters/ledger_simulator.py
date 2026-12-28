@@ -11,6 +11,13 @@ a fake that only succeeds proves nothing. Specifically:
   safety argument: it is not a rejection, the money stays counted as spent,
   and only `lookup` settles it. `gateway.behaviour` lets a test ask for that
   without patching anything.
+- It can return **`accepted`**, since ADR-061. A refund the gateway took and
+  has not finished is the state the port always had and no adapter could
+  produce, which is how the pipeline came to collapse it onto `succeeded` and
+  tell a customer their money was back. A test asks for `accept`, then moves
+  `gateway.refunds.status` on by hand to play the provider finishing -- that
+  row belongs to the gateway, so a test writing it is the provider changing
+  its mind, not a test reaching into our tables.
 - Its **idempotency is the gateway's**, not the caller's. A second `send`
   with the same key returns the first result instead of writing a second row,
   which is what a real gateway's key is supposed to do -- and the Razorpay
@@ -106,6 +113,16 @@ class LedgerSimulatorGateway:
 
                 if mode == "reject":
                     status, detail = RefundStatus.REJECTED, forced_detail or "refused by the gateway"
+                elif mode == "accept":
+                    # Taken, not finished. A real provider moves this to
+                    # settled or failed on its own time, which a test
+                    # reproduces by updating `gateway.refunds.status`
+                    # directly -- the row is the gateway's, not ours
+                    # (ADR-061).
+                    status, detail = (
+                        RefundStatus.ACCEPTED,
+                        forced_detail or "accepted; the gateway has not finished it",
+                    )
                 elif mode == "timeout":
                     # The request was sent. Whether it landed is unknown, and
                     # the row is written precisely so `lookup` can find it --

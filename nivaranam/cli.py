@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+from nivaranam import settle
 from nivaranam.bootstrap import build, resolve
 from nivaranam.evaluate import TicketResult, run as run_evaluation
 from nivaranam.pipeline.worker import Worker, drain
@@ -96,6 +97,54 @@ def cmd_audit(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     return 1
+
+
+def cmd_settle(args: argparse.Namespace) -> int:
+    """Finish the refunds the gateway only accepted.
+
+    The worker already does this whenever it has nothing to claim, so this
+    command is for the two cases where that is not enough: no worker is
+    running, and somebody wants to see what the sweep found rather than read
+    it out of the events table.
+    """
+    system = build()
+    try:
+        with connection(database_url()) as conn:
+            swept = settle.sweep(
+                conn,
+                system.deps.gateway,
+                system.settings.tenant_id,
+                settle_after_seconds=args.after,
+            )
+    finally:
+        system.close()
+
+    print(f"asked about      {swept.asked} accepted refund(s)")
+    print(f"now succeeded    {swept.succeeded}")
+    print(f"now failed       {swept.failed}")
+    print(f"still pending    {swept.still_pending}")
+    print(f"gateway unreachable  {swept.unreachable}")
+
+    if swept.disowned:
+        print(
+            f"\n{len(swept.disowned)} refund(s) the gateway accepted and no longer lists: "
+            f"{', '.join(str(i) for i in swept.disowned)}.\nNot released -- money stays "
+            f"counted as out until a person settles the disagreement.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if swept.failed:
+        print(
+            f"\n{swept.failed} refund(s) the gateway failed after accepting. The customer "
+            f"was told the money was on its way, so each needs a person: see the "
+            f"refund_failed_after_accept events.\nThen run `nivaranam rebuild --check`: a "
+            f"failed refund releases its row and not yet the H3 counter (ADR-062).",
+            file=sys.stderr,
+        )
+        return 1
+
+    return 0
 
 
 def cmd_rebuild(args: argparse.Namespace) -> int:
@@ -231,6 +280,14 @@ def cmd_check(args: argparse.Namespace) -> int:
             )
             row = cur.fetchone()
             print(f"work waiting    {row['n'] if row else 0} stage(s)")
+            # Refunds the gateway took and has not finished (ADR-061). The
+            # worker sweeps these when idle; printing them is how a person
+            # sees that a provider is sitting on something.
+            cur.execute(
+                "select count(*) as n from refund where state = 'accepted'"
+            )
+            row = cur.fetchone()
+            print(f"refunds pending {row['n'] if row else 0} accepted, not finished")
 
     try:
         system = build()
@@ -548,6 +605,22 @@ def main(argv: list[str] | None = None) -> int:
         help="one or more CSV files; the header says which table each one is",
     )
     import_parser.set_defaults(func=cmd_import)
+
+    settle_parser = sub.add_parser(
+        "settle",
+        help="ask the gateway about refunds it accepted and has not finished",
+    )
+    settle_parser.add_argument(
+        "--after",
+        type=int,
+        default=settle.SETTLE_AFTER_SECONDS,
+        help=(
+            "only ask about refunds accepted at least this many seconds ago "
+            f"(default {settle.SETTLE_AFTER_SECONDS}); a provider that said pending is "
+            "asking for time"
+        ),
+    )
+    settle_parser.set_defaults(func=cmd_settle)
 
     run_parser = sub.add_parser("run", help="run the worker")
     run_parser.add_argument(

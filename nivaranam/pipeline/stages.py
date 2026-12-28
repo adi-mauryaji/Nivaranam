@@ -32,6 +32,7 @@ from nivaranam.ports.investigator import CaseFile, CaseInvestigator, TicketText
 from nivaranam.ports.refunds import MoneyMode, RefundGateway, RefundInstruction, RefundStatus
 from nivaranam.ports.reply import OutboundReply, ReplyChannel
 from nivaranam.store import artifacts, case
+from nivaranam.store import refunds as store_refunds
 from nivaranam.store.db import DbConnection
 from nivaranam.store.refunds import RefundLine, Reservation, reserve_refund, reserved_for
 from nivaranam.store.tickets import LEASE_SECONDS, Claimed, Stage, TicketRow
@@ -645,6 +646,7 @@ def run_refund(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
         amount_paise=decision.amount_paise,
         currency=decision.currency,
         money_mode=deps.money_mode.value,
+        payment_ref=payment_ref,
         unprovable=decision.reason == "refund_unprovable_allowance",
         idempotency_key=idempotency_key,
         lines=tuple(
@@ -765,7 +767,12 @@ def _record_outcome(conn: DbConnection, tenant_id: str, refund_id: int | None, r
 
     state = {
         RefundStatus.SETTLED: "succeeded",
-        RefundStatus.ACCEPTED: "succeeded",
+        # **Not `succeeded`.** The gateway took it and has not finished it,
+        # and the difference decides what the customer is told: `succeeded`
+        # earns "we have refunded", `accepted` earns "it is on its way".
+        # Collapsing the two is how a refund that later failed left behind a
+        # message saying the money was already back (ADR-061).
+        RefundStatus.ACCEPTED: "accepted",
         RefundStatus.REJECTED: "failed",
         RefundStatus.UNKNOWN: "unknown",
     }[result.status]
@@ -802,12 +809,22 @@ def run_reply(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
         amount = decision.amount_paise
         reason = decision.reason
 
+    # What the gateway actually said, not what the decision asked for. A
+    # refund the gateway only *accepted* is not a refund the customer has
+    # been given, and the template that claims otherwise is the one thing in
+    # this stage that reaches a person outside the company (ADR-061).
+    settled = True
+    if outcome is Outcome.REFUND and decision is not None:
+        state = store_refunds.state_for_decision(conn, ticket.tenant_id, decision.id)
+        settled = state != "accepted"
+
     rendered = replies.render(
         outcome=outcome,
         order_ref=ticket.order_ref,
         amount_paise=amount,
         store_name=deps.store_name,
         reason=reason,
+        refund_settled=settled,
     )
     key = replies.dedupe_key(ticket.tenant_id, ticket.id, rendered.template)
 

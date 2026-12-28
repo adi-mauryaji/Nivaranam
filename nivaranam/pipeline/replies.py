@@ -30,6 +30,20 @@ TEMPLATES: dict[str, tuple[str, str]] = {
         "Nothing further is needed from you.\n\n"
         "Nivaranam, on behalf of $store",
     ),
+    # The same refund, before the gateway has finished with it. The only
+    # sentence that changes is the one that was a claim about the money, and
+    # it is the only one that mattered: a gateway that answered `accepted`
+    # has not told us the money is back, so neither do we (ADR-061).
+    "refund_on_its_way": (
+        "Refund for order $order_ref",
+        "Namaste,\n\n"
+        "We have sent a refund of $amount for order $order_ref back to the payment "
+        "it came from. The bank has it and has not confirmed it yet; that usually "
+        "takes up to 5 working days.\n\n"
+        "Nothing further is needed from you. If it has not arrived by then, reply to "
+        "this message and a person will check it.\n\n"
+        "Nivaranam, on behalf of $store",
+    ),
     "denied": (
         "About your request for order $order_ref",
         "Namaste,\n\n"
@@ -98,14 +112,26 @@ def render(
     amount_paise: int,
     store_name: str,
     reason: str = "",
+    refund_settled: bool = True,
 ) -> RenderedReply:
     """Choose a template and fill it in.
 
     `reason` selects a more specific template where one exists, and is never
     substituted into the body -- a reason code is for us, not for the person
     reading.
+
+    `refund_settled` is the one piece of state from outside the decision that
+    a reply is allowed to depend on. It defaults to `True` because every
+    gateway in the project before `razorpay` could only settle, and a default
+    of `False` would have every simulated refund hedging about a bank that
+    was never involved.
     """
-    name = "no_order_named" if reason == "no_order_named" else BY_OUTCOME[outcome]
+    if reason == "no_order_named":
+        name = "no_order_named"
+    elif outcome is Outcome.REFUND and not refund_settled:
+        name = "refund_on_its_way"
+    else:
+        name = BY_OUTCOME[outcome]
     subject_template, body_template = TEMPLATES[name]
 
     values = {
