@@ -24,6 +24,12 @@ nivaranam = "nivaranam.cli:main"
 dev = [
     "pytest==9.2.0",
     "hypothesis==6.179.0",
+    # Test-time only, and deliberately not a second HTTP client in the product:
+    # starlette's TestClient imports `httpx2` and falls back to `httpx` with a
+    # deprecation warning, so the desk tests run on the client starlette
+    # actually supports. `nivaranam/` still imports `httpx`, and no object
+    # crosses between the two -- `tests/test_desk.py` names neither (ADR-064).
+    "httpx2==2.18.2",
 ]
 
 [build-system]
