@@ -21,7 +21,8 @@ import psycopg
 import pytest
 
 from nivaranam.store.db import DbConnection, connect
-from nivaranam.store.refunds import RefundLine, Reservation, reserve_refund
+from nivaranam.store.rebuild import rebuild
+from nivaranam.store.refunds import RefundLine, Reservation, release, reserve_refund
 from tests.conftest import (
     CUSTOMER,
     ORDER,
@@ -491,3 +492,251 @@ def test_the_budget_day_is_utc_whatever_timezone_the_process_runs_in(
         f"refund is stamped {row['refund_day']}. The auditor reads the refund's day, so "
         f"S2's daily cap would reset on the machine's clock instead of UTC."
     )
+
+
+# --- giving the money back ----------------------------------------------------
+#
+# Every test above is about a counter that must not go up twice. These are
+# about the one path where it comes down: a refund the gateway definitely
+# refused. `release` is `_reserve` read backwards -- the same three locks in
+# the same order, customer then order then day -- and these hold it to that,
+# because a decrement that takes its locks in a different order is how two
+# processes stop moving (ADR-063).
+
+
+def _reserved(
+    conn: DbConnection,
+    amount_paise: int,
+    *,
+    unprovable: bool = False,
+    key: str = "k1",
+    line_id: str = "L1",
+) -> int:
+    """One reserved refund, and its id."""
+    decision_id = seed_decision(conn, seed_ticket(conn), amount_paise=amount_paise)
+    result = reserve_refund(
+        conn,
+        tenant_id=TENANT,
+        order_ref=ORDER,
+        customer_ref=CUSTOMER,
+        decision_id=decision_id,
+        amount_paise=amount_paise,
+        currency="INR",
+        money_mode="simulated",
+        lines=(RefundLine(line_id=line_id, amount_paise=amount_paise),),
+        idempotency_key=key,
+        unprovable=unprovable,
+    )
+    conn.commit()
+    assert result.reservation is Reservation.RESERVED, result.detail
+    assert result.refund_id is not None
+    return result.refund_id
+
+
+def test_a_release_gives_back_the_ledger_and_the_budget_together(
+    db: DbConnection,
+) -> None:
+    """Both counters the reservation raised, in one transaction with the state."""
+    seed_store(db, captured_paise=FULL)
+    refund_id = _reserved(db, 20_000, unprovable=True)
+    assert ledger(db)["refunded_paise"] == 20_000
+    assert budget_today(db) == 20_000
+
+    assert release(db, TENANT, refund_id, gateway_ref="rfnd_refused")
+    db.commit()
+
+    assert ledger(db)["refunded_paise"] == 0
+    assert budget_today(db) == 0
+    assert rebuild(db, check_only=True).agrees
+
+
+def test_a_release_leaves_the_other_refunds_on_the_order_alone(
+    db: DbConnection,
+) -> None:
+    """The decrement is this refund's amount, not the order's whole counter."""
+    seed_store(db, captured_paise=FULL)
+    _reserved(db, 30_000, key="stays", line_id="L1")
+    doomed = _reserved(db, 20_000, key="goes", line_id="L2")
+    assert ledger(db)["refunded_paise"] == 50_000
+
+    assert release(db, TENANT, doomed, gateway_ref=None)
+    db.commit()
+
+    assert ledger(db)["refunded_paise"] == 30_000
+    assert rebuild(db, check_only=True).agrees
+
+
+def test_releasing_twice_gives_the_money_back_once(db: DbConnection) -> None:
+    """Two workers can reach one refund: `claim_unsettled` orders the reads and
+    does not reserve the row. The second call must find nothing to do.
+
+    Without the conditional `update` this is how a failed refund hands back
+    its money twice and the check constraint fires on a counter that was
+    never wrong.
+    """
+    seed_store(db, captured_paise=FULL)
+    refund_id = _reserved(db, 20_000, unprovable=True)
+
+    assert release(db, TENANT, refund_id, gateway_ref=None)
+    db.commit()
+    assert not release(db, TENANT, refund_id, gateway_ref=None)
+    db.commit()
+
+    assert ledger(db)["refunded_paise"] == 0
+    assert budget_today(db) == 0
+
+
+def test_a_release_gives_back_the_day_the_money_was_taken_from(
+    db: DbConnection,
+) -> None:
+    """A refund reserved yesterday and refused today releases *yesterday's* cap.
+
+    S2's counter is per day, and the day is the refund's own
+    `(created_at at time zone 'UTC')::date` -- the same expression `rebuild`
+    buckets by. Decrementing today's row instead would be wrong twice over:
+    yesterday stays overstated, and today goes negative or hits the `>= 0`
+    check for an allowance it never spent.
+    """
+    seed_store(db, captured_paise=FULL)
+    refund_id = _reserved(db, 20_000, unprovable=True)
+
+    # Move the refund and the budget row it opened back one day, which is what
+    # a refund that sat accepted overnight looks like.
+    with db.cursor() as cur:
+        cur.execute(
+            "update refund set created_at = created_at - interval '1 day' where id = %s",
+            (refund_id,),
+        )
+        cur.execute(
+            "update daily_budget set day = day - 1 where tenant_id = %s", (TENANT,)
+        )
+        # And today has an allowance of its own, spent by somebody else.
+        cur.execute(
+            "insert into daily_budget (tenant_id, day, currency, unprovable_refunded_paise) "
+            "values (%s, current_date, 'INR', 5_000)",
+            (TENANT,),
+        )
+    db.commit()
+
+    assert release(db, TENANT, refund_id, gateway_ref=None)
+    db.commit()
+
+    with db.cursor() as cur:
+        cur.execute(
+            "select day, unprovable_refunded_paise as spent from daily_budget "
+            "where tenant_id = %s order by day",
+            (TENANT,),
+        )
+        days = {str(r["day"]): r["spent"] for r in cur.fetchall()}
+
+    yesterday, today = sorted(days)
+    assert days[yesterday] == 0, "the day the money was taken from was not given back"
+    assert days[today] == 5_000, "today's allowance was decremented instead"
+
+
+def test_a_release_does_not_open_a_budget_row_to_decrement_it(
+    db: DbConnection,
+) -> None:
+    """If the day's row is gone, there is nothing to give back there.
+
+    Creating one in order to subtract from it would mean creating a counter
+    whose only purpose is to break its own `>= 0` check. The ledger still
+    comes back, and `rebuild` is what reopens budget rows.
+    """
+    seed_store(db, captured_paise=FULL)
+    refund_id = _reserved(db, 20_000, unprovable=True)
+    with db.cursor() as cur:
+        cur.execute("delete from daily_budget where tenant_id = %s", (TENANT,))
+    db.commit()
+
+    assert release(db, TENANT, refund_id, gateway_ref=None)
+    db.commit()
+
+    assert ledger(db)["refunded_paise"] == 0
+    with db.cursor() as cur:
+        cur.execute("select count(*) as n from daily_budget where tenant_id = %s", (TENANT,))
+        row = cur.fetchone()
+    assert row is not None and row["n"] == 0
+
+
+def _release_worker(db_url: str, refund_id: int, barrier: threading.Barrier) -> bool:
+    with connect(db_url) as conn:
+        barrier.wait()
+        done = release(conn, TENANT, refund_id, gateway_ref=None)
+        conn.commit()
+        return done
+
+
+def _reserve_worker(
+    db_url: str, decision_id: int, amount_paise: int, barrier: threading.Barrier
+) -> Reservation:
+    """`_attempt` with the amount left open, because this race is not about
+    twenty workers all claiming the whole capture."""
+    with connect(db_url) as conn:
+        barrier.wait()
+        result = reserve_refund(
+            conn,
+            tenant_id=TENANT,
+            order_ref=ORDER,
+            customer_ref=CUSTOMER,
+            decision_id=decision_id,
+            amount_paise=amount_paise,
+            currency="INR",
+            money_mode="simulated",
+            lines=(RefundLine(line_id=f"NEW{decision_id}", amount_paise=amount_paise),),
+            idempotency_key=f"new-{decision_id}",
+        )
+        conn.commit()
+        return result.reservation
+
+
+def test_releases_and_reservations_racing_one_order_end_up_agreeing(
+    db: DbConnection, db_url: str
+) -> None:
+    """The lock-order test, run rather than argued.
+
+    Ten workers reserve a tenth of the capture each while ten others release
+    refunds already on the order -- every one of them wanting the customer
+    row, the order's ledger and the day's budget, and the releasers wanting a
+    refund row on top. If `release` took those in any other order this is
+    where two of them would sit waiting for each other; Postgres would break
+    the tie by killing one with a deadlock error, which `reserve_refund` does
+    not catch and this test would see.
+
+    What is asserted at the end is not "nothing failed" but the thing that
+    matters: the counter still agrees with the rows it is derived from, and
+    H3's ceiling held throughout.
+    """
+    seed_store(db, captured_paise=FULL)
+    tenth = FULL // 10
+    doomed = [
+        _reserved(db, tenth, key=f"old-{i}", line_id=f"OLD{i}") for i in range(10)
+    ]
+    assert ledger(db)["refunded_paise"] == FULL
+
+    barrier = threading.Barrier(20)
+    fresh = [
+        seed_decision(db, seed_ticket(db), amount_paise=tenth) for _ in range(10)
+    ]
+    db.commit()
+
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        releasing = [pool.submit(_release_worker, db_url, r, barrier) for r in doomed]
+        reserving = [
+            pool.submit(_reserve_worker, db_url, d, tenth, barrier) for d in fresh
+        ]
+        released = [f.result() for f in releasing]
+        reserved = [f.result() for f in reserving]
+
+    assert all(released), "every release had its own refund and should have won it"
+    # How many of the fresh reservations fit depends on how the two groups
+    # interleaved, and that is allowed to vary. None of them may overdraw.
+    assert all(r in (Reservation.RESERVED, Reservation.REFUSED_NO_HEADROOM) for r in reserved), (
+        f"a worker neither paid nor was refused on headroom: {reserved}"
+    )
+
+    row = ledger(db)
+    assert row["refunded_paise"] <= FULL
+    assert rebuild(db, check_only=True).agrees, [
+        str(d) for d in rebuild(db, check_only=True).disagreements
+    ]

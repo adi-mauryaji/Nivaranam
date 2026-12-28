@@ -309,27 +309,24 @@ def test_a_refund_the_provider_failed_is_failed_and_put_in_front_of_a_person(
 
 
 @pytest.mark.db
-def test_a_failed_refund_leaves_the_counter_overstated_until_a_rebuild(
+def test_a_failed_refund_gives_the_counter_back(
     client: TestClient, system, db: DbConnection
 ) -> None:
-    """**A pre-existing gap, pinned here rather than papered over.**
+    """Releasing the refund row releases `order_ledger.refunded_paise` with it.
 
-    "Only a definite `failed` releases the reservation" is true of the refund
-    row and not of `order_ledger.refunded_paise`. That counter is only ever
-    incremented -- at reservation, under the three locks -- and nothing
-    decrements it: not this settler, and not the refund stage's own
-    `rejected` path, which has always behaved the same way. `rebuild` is what
-    brings it back, because `COUNTED_STATES` excludes `failed`.
+    For one version this was only half true. "Only a definite `failed`
+    releases the reservation" held of the refund row and not of the counter:
+    that counter was only ever incremented, at reservation, under the three
+    locks, and nothing decremented it -- not this settler and not the refund
+    stage's own `rejected` path. `rebuild` brought it back, because
+    `COUNTED_STATES` excludes `failed`, so no money was lost track of; but
+    until somebody ran a rebuild, H3 reported less headroom than the order
+    actually had and refused refunds it could have paid.
 
-    The direction is the safe one. An overstated counter makes H3 report less
-    headroom than there is, so the system refuses a later refund it could have
-    paid rather than paying one it should not. But it is a disagreement
-    between a counter and its source rows, which is exactly what `rebuild
-    --check` exists to find, and a settler that produces `failed` rows
-    asynchronously makes it easier to reach.
-
-    Decrementing belongs with the reservation's lock order (customer, order,
-    day), not bolted on here, so it is named and left.
+    `release` closes it under the reservation's own lock order (ADR-063), so
+    the counter is right the moment the state is, and `rebuild --check` --
+    which exists to find exactly this kind of disagreement -- has nothing to
+    say.
     """
     from nivaranam.pipeline.worker import drain
     from nivaranam.store.rebuild import rebuild
@@ -337,21 +334,44 @@ def test_a_failed_refund_leaves_the_counter_overstated_until_a_rebuild(
     force(db, "accept")
     a_refund_claim(client)
     drain(system.settings.database_url, system.deps, TENANT)
+    assert ledger(db)["refunded_paise"] == AMOUNT
     provider_finishes(db, "rejected")
 
     settle.sweep(db, system.deps.gateway, TENANT, settle_after_seconds=0)
-
-    # The refund itself is released.
-    assert the_refund(db)["state"] == "failed"
-    # The counter is not, yet, and `rebuild --check` is what says so.
-    assert ledger(db)["refunded_paise"] == AMOUNT
-    assert not rebuild(db, check_only=True).agrees
-
-    # And a rebuild brings it back, which is what makes the gap recoverable
-    # rather than money lost track of.
-    rebuild(db)
     db.commit()
+
+    assert the_refund(db)["state"] == "failed"
     assert ledger(db)["refunded_paise"] == 0
+    # The counter and the rows it comes from now say the same thing, with no
+    # rebuild in between.
+    assert rebuild(db, check_only=True).agrees
+
+
+@pytest.mark.db
+def test_a_refund_the_gateway_refuses_outright_gives_the_counter_back_too(
+    client: TestClient, system, db: DbConnection
+) -> None:
+    """The stage's own `rejected` path, which had no test of its own.
+
+    A settler is not the only way a refund reaches `failed`: a gateway can
+    refuse one while the refund stage is still holding the ticket, and that
+    path wrote the state and left the counter alone for exactly as long as the
+    settler's did. Both go through `release` now, so this is the same
+    assertion from the other end -- and the stage stops the ticket rather than
+    sending a reply, because a refused refund needs a person.
+    """
+    from nivaranam.pipeline.worker import drain
+    from nivaranam.store.rebuild import rebuild
+
+    force(db, "reject")
+    a_refund_claim(client)
+    drain(system.settings.database_url, system.deps, TENANT)
+
+    assert the_refund(db)["state"] == "failed"
+    assert ledger(db)["refunded_paise"] == 0
+    assert rebuild(db, check_only=True).agrees
+    # Nothing was said to the customer about money that never moved.
+    assert [r["template"] for r in replies_sent(db)] == []
 
 
 @pytest.mark.db
@@ -601,16 +621,25 @@ def test_a_settler_cannot_overwrite_a_state_the_stage_has_since_written(
     refund = the_refund(db)
     assert refund["state"] == "succeeded"
 
-    store_refunds.finish(db, TENANT, refund["id"], state="failed", gateway_ref=None)
+    assert not store_refunds.finish(db, TENANT, refund["id"], gateway_ref=None)
+    # And `release` loses the same way, which matters more: it would have
+    # given back money that did go out.
+    assert not store_refunds.release(db, TENANT, refund["id"], gateway_ref=None)
     db.commit()
 
     assert the_refund(db)["state"] == "succeeded"
+    assert ledger(db)["refunded_paise"] == AMOUNT
 
 
 @pytest.mark.db
-def test_finish_refuses_a_state_that_is_not_an_ending(db: DbConnection) -> None:
-    with pytest.raises(ValueError):
-        store_refunds.finish(db, TENANT, 1, state="accepted", gateway_ref=None)
+def test_releasing_a_refund_that_does_not_exist_is_an_error_not_a_quiet_no(
+    db: DbConnection,
+) -> None:
+    """`False` from `release` means "somebody else got there first". A refund
+    id that names nothing is a different thing entirely -- a caller holding an
+    id this database never had -- and it is not silently the same answer."""
+    with pytest.raises(LookupError):
+        store_refunds.release(db, TENANT, 9_999_999, gateway_ref=None)
 
 
 # --- the audit still sees it -------------------------------------------------------

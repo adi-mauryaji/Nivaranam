@@ -23,11 +23,13 @@ refund that was already sent, and writes down the answer:
 
 - `settled` -> `succeeded`. Done, and the customer was already told it was on
   its way, which is now true.
-- `rejected` -> `failed`, which releases the reservation, **and the ticket is
-  reopened to a human**. The money did not move after all and a customer has
-  a message saying it was on its way: that is a person's problem to finish,
-  not a thing to retry automatically. Trying again would need a new decision,
-  which is the stage's rule and is not weakened here.
+- `rejected` -> `failed`, which releases the reservation **and gives the
+  counters back** under the locks the reservation took to raise them
+  (ADR-063), **and the ticket is reopened to a human**. The money did not
+  move after all and a customer has a message saying it was on its way: that
+  is a person's problem to finish, not a thing to retry automatically.
+  Trying again would need a new decision, which is the stage's rule and is
+  not weakened here.
 - `accepted` or `unknown` -> left exactly as it is, for the next sweep. A
   provider that says "still pending" is not a provider that has failed.
 - `lookup` returning `None` -> **left alone, and never failed.** This is the
@@ -133,11 +135,7 @@ def sweep(
         if found.status is RefundStatus.SETTLED:
             with conn.transaction():
                 won = refunds.finish(
-                    conn,
-                    tenant_id,
-                    refund.refund_id,
-                    state="succeeded",
-                    gateway_ref=found.gateway_ref,
+                    conn, tenant_id, refund.refund_id, gateway_ref=found.gateway_ref
                 )
             swept.succeeded += int(won)
 
@@ -147,12 +145,11 @@ def sweep(
                 # and only if this call is the one that made it: another
                 # worker reaching the same refund must not record a second
                 # failure for one refund (see `finish`).
-                won = refunds.finish(
-                    conn,
-                    tenant_id,
-                    refund.refund_id,
-                    state="failed",
-                    gateway_ref=found.gateway_ref,
+                # `release`, not `finish`: a failed refund has counters
+                # to give back, and it gives them back under the
+                # reservation's own locks (ADR-063).
+                won = refunds.release(
+                    conn, tenant_id, refund.refund_id, gateway_ref=found.gateway_ref
                 )
                 if won:
                     _report(

@@ -15,11 +15,21 @@ line number in a test is a number that drifts; the text is what the point
 edited away fails the harness loudly instead of moving the kill somewhere
 nobody chose. The match is on the whole line, trailing whitespace ignored.
 
+`within` narrows that match to one function. The money path has an inverse
+now -- `release` gives back what `_reserve` took, taking the same locks in
+the same order -- so the two hold lines of SQL that read identically, and
+"before the customer row is locked" became two places rather than one. The
+answer is to say which function the point is in, not to re-wrap a string
+until it is unique again: a point held together by where a line break falls
+is a point that breaks on the next tidy-up, in a harness whose whole purpose
+is to fail loudly for a reason somebody can read.
+
 The kill happens *before* the named line runs. "about to insert the refund
 row" therefore means the transaction is open, the locks are held, and the row
 is not there yet.
 """
 
+import ast
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,7 +43,8 @@ class CrashPoint:
     name: str
     #: Repo-relative, as the running process sees it.
     module: str
-    #: The exact source line, trailing whitespace ignored. Must be unique.
+    #: The exact source line, trailing whitespace ignored. Must be unique --
+    #: within `within`, when that is given, and in the whole module otherwise.
     line_text: str
     #: Which of the blueprint's refund-stage steps this sits in. 0 is before
     #: the refund stage runs at all; 7 is the reply, after the money.
@@ -42,17 +53,43 @@ class CrashPoint:
     #: exists for -- if it is not interesting, the point is not either.
     at_risk: str
 
+    #: The function the line sits in. Given when the same statement appears in
+    #: more than one function of the module.
+    within: str | None = None
+
     def line_number(self) -> int:
-        source = (ROOT / self.module).read_text(encoding="utf-8").splitlines()
-        hits = [i for i, text in enumerate(source, 1) if text.rstrip() == self.line_text]
+        text = (ROOT / self.module).read_text(encoding="utf-8")
+        source = text.splitlines()
+        first, last = self._span(text, len(source))
+        hits = [
+            i
+            for i, line in enumerate(source, 1)
+            if first <= i <= last and line.rstrip() == self.line_text
+        ]
         if len(hits) != 1:
+            where = f"{self.module}:{self.within}" if self.within else self.module
             raise AssertionError(
-                f"crash point {self.name!r} matched {len(hits)} lines in {self.module} "
+                f"crash point {self.name!r} matched {len(hits)} lines in {where} "
                 f"(expected exactly 1). The line it names is\n    {self.line_text!r}\n"
                 f"Either the code moved and the point needs rewriting, or the point is "
                 f"no longer unique. It is not safe to guess which line was meant."
             )
         return hits[0]
+
+    def _span(self, text: str, total: int) -> tuple[int, int]:
+        """The lines `line_text` may be found on: one function's, or all of them."""
+        if self.within is None:
+            return 1, total
+        for node in ast.walk(ast.parse(text)):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            if node.name == self.within:
+                assert node.end_lineno is not None
+                return node.lineno, node.end_lineno
+        raise AssertionError(
+            f"crash point {self.name!r} names function {self.within!r}, which "
+            f"{self.module} does not define. The point needs rewriting."
+        )
 
 
 STAGES = "nivaranam/pipeline/stages.py"
@@ -118,6 +155,7 @@ POINTS: tuple[CrashPoint, ...] = (
     CrashPoint(
         name="reserve, before the customer row is locked",
         module=RESERVE,
+        within="_reserve",
         line_text='                "select customer_ref from customer "',
         step=4,
         at_risk="the transaction is open and holds nothing",
@@ -125,6 +163,7 @@ POINTS: tuple[CrashPoint, ...] = (
     CrashPoint(
         name="reserve, before the order ledger is locked",
         module=RESERVE,
+        within="_reserve",
         line_text='                "select captured_paise, refunded_paise, external_refunded_paise "',
         step=4,
         at_risk="the customer is locked and the money has not been looked at",
@@ -132,6 +171,7 @@ POINTS: tuple[CrashPoint, ...] = (
     CrashPoint(
         name="reserve, before the day's budget row is taken",
         module=RESERVE,
+        within="_reserve",
         line_text='                "insert into daily_budget (tenant_id, day, currency) values (%s, %s, %s) "',
         step=4,
         at_risk="two of the three locks are held",
@@ -139,6 +179,7 @@ POINTS: tuple[CrashPoint, ...] = (
     CrashPoint(
         name="reserve, before the refund row is inserted",
         module=RESERVE,
+        within="_reserve",
         line_text='                "insert into refund (tenant_id, order_ref, decision_id, amount_paise, "',
         step=4,
         at_risk="headroom has been checked and no refund exists",
@@ -146,6 +187,7 @@ POINTS: tuple[CrashPoint, ...] = (
     CrashPoint(
         name="reserve, after the refund row and before its lines",
         module=RESERVE,
+        within="_reserve",
         line_text="            for line in lines:",
         step=4,
         at_risk="a refund with no lines, inside an uncommitted transaction",
@@ -153,6 +195,7 @@ POINTS: tuple[CrashPoint, ...] = (
     CrashPoint(
         name="reserve, before the ledger counter goes up",
         module=RESERVE,
+        within="_reserve",
         line_text='                "update order_ledger set refunded_paise = refunded_paise + %s, "',
         step=4,
         at_risk="the refund is written and the money is not yet counted",
@@ -160,6 +203,7 @@ POINTS: tuple[CrashPoint, ...] = (
     CrashPoint(
         name="reserve, after everything, on the way out",
         module=RESERVE,
+        within="_reserve",
         line_text="    return Result(reservation=Reservation.RESERVED, refund_id=refund_id)",
         step=4,
         at_risk="the whole reservation is written and nothing is committed",
@@ -202,6 +246,7 @@ POINTS: tuple[CrashPoint, ...] = (
         name="refund, answer recorded, stage not yet committed",
         module=STAGES,
         line_text="    if result.status is RefundStatus.REJECTED:",
+        within="run_refund",
         step=6,
         at_risk="every write of the stage is done and the transaction is still open",
     ),

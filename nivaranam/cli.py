@@ -138,8 +138,9 @@ def cmd_settle(args: argparse.Namespace) -> int:
         print(
             f"\n{swept.failed} refund(s) the gateway failed after accepting. The customer "
             f"was told the money was on its way, so each needs a person: see the "
-            f"refund_failed_after_accept events.\nThen run `nivaranam rebuild --check`: a "
-            f"failed refund releases its row and not yet the H3 counter (ADR-062).",
+            f"refund_failed_after_accept events.\nThe money is already back in the "
+            f"order's headroom -- a failed refund releases its counters with its row "
+            f"(ADR-063) -- so what is owed here is an answer, not a rebuild.",
             file=sys.stderr,
         )
         return 1

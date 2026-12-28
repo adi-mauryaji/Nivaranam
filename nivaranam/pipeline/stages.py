@@ -765,6 +765,14 @@ def _record_outcome(conn: DbConnection, tenant_id: str, refund_id: int | None, r
     if refund_id is None:
         return
 
+    if result.status is RefundStatus.REJECTED:
+        # **A definite refusal gives the counters back**, under the same
+        # locks the reservation took to raise them (ADR-063). This is the one
+        # branch that is not a plain state write, because it is the one
+        # branch where money that was counted did not move.
+        store_refunds.release(conn, tenant_id, refund_id, gateway_ref=result.gateway_ref)
+        return
+
     state = {
         RefundStatus.SETTLED: "succeeded",
         # **Not `succeeded`.** The gateway took it and has not finished it,
@@ -773,7 +781,6 @@ def _record_outcome(conn: DbConnection, tenant_id: str, refund_id: int | None, r
         # Collapsing the two is how a refund that later failed left behind a
         # message saying the money was already back (ADR-061).
         RefundStatus.ACCEPTED: "accepted",
-        RefundStatus.REJECTED: "failed",
         RefundStatus.UNKNOWN: "unknown",
     }[result.status]
 
