@@ -281,19 +281,23 @@ def create_app(system: Any) -> FastAPI:
     @app.post("/tickets", status_code=201)
     def post_ticket(payload: Annotated[NewTicket, Body()], conn: Db, system: Sys) -> TicketCreated:
         """Create a ticket and its six stage rows. One insert, one transaction."""
-        if payload.data_origin == "real" and not system.settings.llm_allows_real_data:
-            # The blueprint's §11 restriction. A real complaint is accepted,
-            # but it must be investigated by `keyword_rules`, which sends
-            # nothing to any provider. Refusing the ticket outright would lose
-            # a real customer's message to protect a free tier.
-            if system.settings.investigator != "keyword_rules":
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        "this profile may not send real customer text to a model; "
-                        "set investigator = keyword_rules to accept real tickets"
-                    ),
-                )
+        if payload.data_origin == "real" and not system.deps.may_assess_real_text:
+            # The blueprint's section 9 restriction. A real complaint is
+            # accepted, but it must be investigated by `keyword_rules`, which
+            # sends nothing to any provider. Refusing the ticket outright
+            # would lose a real customer's message to protect a free tier.
+            #
+            # The answer comes off the composed system rather than being
+            # worked out here: the `assess` stage enforces the same rule on a
+            # ticket already in the queue, and two copies of one condition is
+            # how the two enforcement points drift apart.
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "this profile may not send real customer text to a model; "
+                    "set investigator = keyword_rules to accept real tickets"
+                ),
+            )
 
         ticket, created = queue.intake(
             conn,

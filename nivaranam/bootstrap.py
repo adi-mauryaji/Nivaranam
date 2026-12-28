@@ -522,6 +522,15 @@ def build(
                 PROMPT_VERSION if settings.investigator in NEEDS_A_MODEL else "p0-none"
             ),
             lease_seconds=settings.lease_seconds,
+            # Blueprint section 9: a real complaint may only be investigated
+            # by an adapter that calls nobody. Computed once, here, and read
+            # by both the `assess` stage and `POST /tickets` -- one rule, two
+            # places that enforce it, rather than two expressions that have to
+            # agree. `hostile` stays excluded on purpose: it answers for M1,
+            # not for a customer.
+            may_assess_real_text=(
+                settings.llm_allows_real_data or settings.investigator == "keyword_rules"
+            ),
             clock=clock,
         ),
     )

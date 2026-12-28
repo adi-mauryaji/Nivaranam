@@ -102,6 +102,13 @@ class Deps:
     prompt_version: str = "p0-none"
     #: Reviewed by a person, so the reply says so before they have answered.
     tell_customer_a_person_is_looking: bool = True
+    #: May a `real` ticket's text be handed to this investigator? The
+    #: blueprint's section 9 restriction, decided in the composition root --
+    #: the stage is told, it does not work it out, because that would be a
+    #: second place the configuration is read. The default is `False` so a
+    #: `Deps` built without the answer refuses a real complaint rather than
+    #: sending it; synthetic tickets are unaffected either way.
+    may_assess_real_text: bool = False
     #: How long a claimed stage is held before another worker may take it.
     #: 120 s because `assess` is 2-5 s and must not lose its lease mid-call.
     #: It is here rather than fixed in `tickets.py` because M2 restarts a
@@ -230,6 +237,19 @@ def run_assess(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
     tier ran out is a reviewer-hour spent on nothing.
     """
     ticket = work.ticket
+
+    if ticket.data_origin == "real" and not deps.may_assess_real_text:
+        # Section 9's restriction, enforced where the text would actually
+        # leave: `POST /tickets` decides at intake and cannot see a profile
+        # that changes afterwards, and a ticket can reach this queue by paths
+        # that never went through it. Failing stops the ticket for a person
+        # instead of quietly investigating it with a different adapter --
+        # choosing an adapter is the composition root's job, not a stage's.
+        return _failed(
+            "real_text_not_allowed",
+            "this profile may not send real customer text to a model; "
+            "run the worker with investigator = keyword_rules",
+        )
 
     try:
         assessment = deps.investigator.assess(
