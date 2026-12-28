@@ -313,6 +313,12 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"reply           {settings.reply} -> {settings.inbox_dir}")
         print(f"policy          {system.limits.version}")
         print(f"worker threads  {settings.worker_threads}")
+        rate = settings.tickets_per_customer_per_hour
+        print(
+            f"rate limit      {rate} tickets/customer/hour"
+            if rate > 0
+            else "rate limit      none"
+        )
         print(f"bind            {settings.bind}")
         # Asked once and kept. With a provider configured this makes a network
         # request, and asking twice -- once to print, once to decide the exit

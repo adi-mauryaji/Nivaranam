@@ -61,6 +61,16 @@ PIPELINE_VERSION = 1
 #: is picked up while anyone is still watching.
 LEASE_SECONDS = 120
 
+#: How many tickets one customer may have worked in a rolling hour
+#: (blueprint weakness 11.4). Six because a real person with a real problem
+#: writes once and waits; six in an hour is already somebody arguing, and the
+#: seventh is not refused, only made to wait. Here rather than in `policy/`
+#: because it is not a money rule -- it spends nobody's allowance and changes
+#: no outcome, it only paces the queue. 0 means no limit, which is what a
+#: throughput measurement wants: `reports/load.py` measures the queue, and a
+#: limiter in the way would measure the limiter.
+TICKETS_PER_CUSTOMER_PER_HOUR = 6
+
 
 @dataclass(frozen=True, slots=True)
 class TicketRow:
@@ -369,6 +379,37 @@ def park(
             "error_text = %s, lease_expires_at = %s where id = %s",
             (error_code, error_text, until, stage_id),
         )
+
+
+def assessed_for_customer_since(
+    conn: DbConnection, tenant_id: str, customer_ref: str, since: datetime
+) -> tuple[int, datetime | None]:
+    """How many of this customer's tickets were assessed since `since`, and the first.
+
+    `done` only, on purpose. A parked ticket must not count, or a customer who
+    reached the limit once would hold themselves over it forever; a failed
+    assessment must not count either, because the customer is then already
+    waiting for a person and charging them for it twice is not a rate limit,
+    it is a punishment.
+
+    The earliest finish is returned with the count because that is when the
+    window opens again: the caller parks until `earliest + window` rather than
+    retrying blindly, so a waiting ticket wakes once, when there is room.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "select count(*) as worked, min(s.finished_at) as earliest "
+            "from ticket_stage s "
+            "join ticket t on t.tenant_id = s.tenant_id and t.id = s.ticket_id "
+            "where s.tenant_id = %s and t.customer_ref = %s "
+            "  and s.stage = 'assess' and s.status = 'done' and s.finished_at >= %s",
+            (tenant_id, customer_ref, since),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return (0, None)
+    earliest = row["earliest"]
+    return (int(row["worked"]), earliest if isinstance(earliest, datetime) else None)
 
 
 def skip_remaining(conn: DbConnection, tenant_id: str, ticket_id: int, *, after: Stage) -> None:

@@ -21,6 +21,21 @@ from nivaranam.ports.refunds import MoneyMode
 from nivaranam.store.tickets import LEASE_SECONDS
 
 
+@pytest.fixture(autouse=True)
+def _no_key_in_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The environment this module resolves against is stated, not inherited.
+
+    `resolve` falls back to `NIVARANAM_LLM_API_KEY` and then `GEMINI_API_KEY`,
+    and an override of `""` is falsy, so it cannot say "no key" over a key that
+    is already in the shell. One `set -a && . ./.env` before a run and the two
+    tests below that are *about* having no key are answered by the developer's
+    own key instead -- which is how they failed, once, for a reason that had
+    nothing to do with the code under test.
+    """
+    monkeypatch.delenv("NIVARANAM_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+
 def settings(**overrides: object):
     """`local-free`, resolved, with a key present.
 

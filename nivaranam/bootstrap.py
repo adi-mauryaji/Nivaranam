@@ -30,7 +30,7 @@ from nivaranam.policy.types import PolicyLimits
 from nivaranam.ports.health import Health
 from nivaranam.ports.refunds import MoneyMode
 from nivaranam.store.db import connect
-from nivaranam.store.tickets import LEASE_SECONDS
+from nivaranam.store.tickets import LEASE_SECONDS, TICKETS_PER_CUSTOMER_PER_HOUR
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES_FILE = ROOT / "profiles.toml"
@@ -111,6 +111,10 @@ class Settings:
     #: for every profile until someone says otherwise, and four copies of a
     #: number is four places to get it wrong.
     lease_seconds: int
+    #: Tickets one customer may have assessed in a rolling hour, `0` for no
+    #: limit. Not a profile key for the same reason as `lease_seconds`: it is
+    #: the same for every profile until a store says otherwise.
+    tickets_per_customer_per_hour: int
     bind: str
     tenant_id: str
     store_name: str
@@ -238,6 +242,18 @@ def resolve(overrides: dict[str, Any] | None = None) -> Settings:
             return cast(raw)
         return profile[key] if cast is not bool else bool(profile[key])
 
+    def pick_number(key: str, env: str, default: int) -> int:
+        """`pick` for a number no profile carries, so there is no `profile[key]`.
+
+        Written as `in overrides` and `is not None` rather than `or`, because
+        0 is a real value here: `tickets_per_customer_per_hour = 0` means no
+        limit, and `or` would read it as unset and hand back the default.
+        """
+        if key in overrides:
+            return int(overrides[key])
+        raw = os.environ.get(env)
+        return default if raw is None else int(raw)
+
     database_url = (
         overrides.get("database_url")
         or os.environ.get("NIVARANAM_DATABASE_URL")
@@ -298,6 +314,11 @@ def resolve(overrides: dict[str, Any] | None = None) -> Settings:
             overrides.get("lease_seconds")
             or os.environ.get("NIVARANAM_LEASE_SECONDS")
             or LEASE_SECONDS
+        ),
+        tickets_per_customer_per_hour=pick_number(
+            "tickets_per_customer_per_hour",
+            "NIVARANAM_TICKETS_PER_CUSTOMER_PER_HOUR",
+            TICKETS_PER_CUSTOMER_PER_HOUR,
         ),
         bind=pick("bind", "NIVARANAM_BIND"),
         tenant_id=overrides.get("tenant_id") or os.environ.get("NIVARANAM_TENANT", "t-dev"),
@@ -522,6 +543,7 @@ def build(
                 PROMPT_VERSION if settings.investigator in NEEDS_A_MODEL else "p0-none"
             ),
             lease_seconds=settings.lease_seconds,
+            tickets_per_customer_per_hour=settings.tickets_per_customer_per_hour,
             # Blueprint section 9: a real complaint may only be investigated
             # by an adapter that calls nobody. Computed once, here, and read
             # by both the `assess` stage and `POST /tickets` -- one rule, two

@@ -35,7 +35,14 @@ from nivaranam.store import artifacts, case
 from nivaranam.store import refunds as store_refunds
 from nivaranam.store.db import DbConnection
 from nivaranam.store.refunds import RefundLine, Reservation, reserve_refund, reserved_for
-from nivaranam.store.tickets import LEASE_SECONDS, Claimed, Stage, TicketRow
+from nivaranam.store.tickets import (
+    LEASE_SECONDS,
+    TICKETS_PER_CUSTOMER_PER_HOUR,
+    Claimed,
+    Stage,
+    TicketRow,
+    assessed_for_customer_since,
+)
 
 #: Reasons a reviewer cannot do anything about, so the ticket goes straight
 #: to the reply instead of into the approval queue.
@@ -115,6 +122,11 @@ class Deps:
     #: killed worker twenty times and would otherwise wait 120 s each time for
     #: a lease that nothing in a running system could shorten.
     lease_seconds: int = LEASE_SECONDS
+    #: How many tickets one customer may have assessed in a rolling hour
+    #: (blueprint weakness 11.4), and `0` for no limit. Enforced in `assess`
+    #: because that is where a ticket starts costing money -- a model call,
+    #: and a reviewer's two minutes if it reaches `human`.
+    tickets_per_customer_per_hour: int = TICKETS_PER_CUSTOMER_PER_HOUR
     clock: Any = field(default=None)
 
     def now(self) -> datetime:
@@ -228,6 +240,51 @@ def _case_file_for(conn: DbConnection, deps: Deps, ticket: TicketRow) -> CaseFil
     )
 
 
+#: The window the per-customer limit is counted over. An hour, because the
+#: limit is named in tickets an hour and two numbers that have to agree are
+#: one number too many.
+RATE_WINDOW = timedelta(hours=1)
+
+
+def _rate_limit(conn: DbConnection, deps: Deps, ticket: TicketRow) -> StageResult | None:
+    """Park this ticket if its customer has had their hour's worth.
+
+    Blueprint weakness 11.4. Injected text cannot unlock money -- M1 ran 3,120
+    hostile tickets to establish that -- but volume does not have to unlock
+    anything to hurt: each ticket spends a model call and, if it reaches
+    `human`, a reviewer. The load run accepted 20 tickets a second without
+    objecting once, and nothing in the pipeline minded.
+
+    Parked, not refused. A refusal throws a customer's message away, which is
+    exactly what `POST /tickets` declines to do, and a seventh complaint in an
+    hour is far more often a frightened person repeating themselves than an
+    attack. The honest limitation: this caps a claimed `customer_ref`, which
+    weakness 11.6 says is trusted, so an attacker rotates it and pays only the
+    cost of inventing names. A per-IP or per-account limit belongs at an edge
+    that Phase 0 does not have.
+    """
+    limit = deps.tickets_per_customer_per_hour
+    if limit <= 0:
+        return None
+
+    worked, earliest = assessed_for_customer_since(
+        conn, ticket.tenant_id, ticket.customer_ref, deps.now() - RATE_WINDOW
+    )
+    if earliest is None or worked < limit:
+        return None
+
+    until = earliest + RATE_WINDOW
+    return StageResult(
+        verdict=Verdict.PARKED,
+        error_code="customer_rate_limited",
+        error_text=(
+            f"{worked} tickets from this customer in the last hour, limit {limit}; "
+            f"waiting until {until.isoformat()}"
+        ),
+        until=until,
+    )
+
+
 def run_assess(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
     """Ask the investigator what is being claimed.
 
@@ -250,6 +307,10 @@ def run_assess(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
             "this profile may not send real customer text to a model; "
             "run the worker with investigator = keyword_rules",
         )
+
+    limited = _rate_limit(conn, deps, ticket)
+    if limited is not None:
+        return limited
 
     try:
         assessment = deps.investigator.assess(

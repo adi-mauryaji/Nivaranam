@@ -44,6 +44,7 @@ can be checked.
 | Gateway | `ledger_simulator` (`money_mode = simulated`) |
 | Arrival | `reports/load.py`, posting to `POST /tickets` over HTTP, paced against the start of the run so a slow response cannot quietly lower the rate |
 | Sampling | one SQL query a second, plus `/proc/<pid>/status` for both processes |
+| Rate limit | none — the per-customer cap (ADR-069) was built after these passes. A re-run needs `NIVARANAM_TICKETS_PER_CUSTOMER_PER_HOUR=0`, or the harness's 28 customers at 20 a second measure the limiter instead of the queue |
 
 The 34 tickets the dev seed brings were drained before the measured window
 opened, so the queue started empty.
