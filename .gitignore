@@ -52,6 +52,12 @@ profiles.local.toml
 !/reports/phase3.py
 !/reports/phase3-probe.json
 !/reports/phase3-verified.json
+
+# M13's harness, and the measurement when it exists. The queue it measures is
+# the 30 development tickets, so there is nothing here from anybody's store.
+!/reports/m13.py
+!/reports/m13.md
+!/reports/m13.json
 # Runtime output: the inbox_log adapter writes one JSON per reply here.
 /var/
 .hypothesis/
