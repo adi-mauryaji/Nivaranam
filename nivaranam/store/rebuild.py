@@ -56,7 +56,7 @@ def rebuild(conn: DbConnection, *, check_only: bool = False) -> RebuildReport:
     found: list[Disagreement] = []
     repaired = 0
 
-    for recompute in (_order_ledger, _daily_budget, _ticket_status):
+    for recompute in (_order_ledger, _daily_budget, _refund_lines, _ticket_status):
         disagreements, fixed = recompute(conn, check_only=check_only)
         found.extend(disagreements)
         repaired += fixed
@@ -162,6 +162,55 @@ def _daily_budget(
                 "update daily_budget set unprovable_refunded_paise = %s, updated_at = now() "
                 "where tenant_id = %s and day = %s",
                 (int(row["computed"]), row["tenant_id"], row["day"]),
+            )
+
+    return disagreements, len(rows)
+
+
+def _refund_lines(
+    conn: DbConnection, *, check_only: bool
+) -> tuple[list[Disagreement], int]:
+    """H4's line rows, which exist only for refunds whose money counts.
+
+    `refund_line` is a unique constraint on `(tenant_id, order_ref, line_id)`
+    and nothing else, so a row left behind by a refund the gateway definitely
+    refused bars that line from ever being refunded -- a customer owed money
+    who cannot be paid because a provider failed once. `release` now deletes
+    the rows inside the same transaction as the state change; this is where
+    the ones written before it did are found, and it is the reason
+    `rebuild --check` can be trusted to notice.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select rl.tenant_id, rl.refund_id, rl.order_ref, rl.line_id, r.state
+              from refund_line rl
+              join refund r on r.tenant_id = rl.tenant_id and r.id = rl.refund_id
+             where not (r.state = any(%s))
+             order by rl.tenant_id, rl.order_ref, rl.line_id
+            """,
+            (list(COUNTED_STATES),),
+        )
+        rows = cur.fetchall()
+
+        disagreements = [
+            Disagreement(
+                counter="refund_line",
+                key=f"{row['tenant_id']}/{row['order_ref']}/{row['line_id']}",
+                stored=f"held by refund {row['refund_id']}, which is {row['state']}",
+                computed="free",
+            )
+            for row in rows
+        ]
+
+        if check_only or not rows:
+            return disagreements, 0
+
+        for row in rows:
+            cur.execute(
+                "delete from refund_line where tenant_id = %s and refund_id = %s "
+                "and line_id = %s",
+                (row["tenant_id"], row["refund_id"], row["line_id"]),
             )
 
     return disagreements, len(rows)

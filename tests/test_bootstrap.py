@@ -112,17 +112,18 @@ def test_an_unknown_profile_names_the_valid_ones() -> None:
 def test_a_profile_that_is_not_built_prints_what_it_still_needs() -> None:
     """And what it still needs is what is *left*, not what it needed once.
 
-    Phase 3 built the adapter and the idempotency check, so naming those
-    here again would send the next reader to write code that exists. What
-    remains needs a person: an account, its test keys, and payments for the
-    refunds to go back to.
+    This test used to make its point with `sandbox-payments`, which is built
+    now: three refunds went through Razorpay's sandbox and Razorpay's records
+    agree with ours (`reports/phase3.md`). `live-shopify` is the remaining
+    one, and what it is waiting for is several phases rather than an
+    afternoon.
     """
     with pytest.raises(StartupRefused) as raised:
-        settings(profile="sandbox-payments")
+        settings(profile="live-shopify")
 
     message = str(raised.value)
-    assert "RAZORPAY_KEY_ID" in message
-    assert "test payments made by hand" in message
+    assert "live-shopify" in message
+    assert "row-level security" in message
 
 
 def test_the_password_is_masked_and_the_rest_is_not() -> None:
@@ -393,9 +394,15 @@ def test_the_profiles_file_is_the_one_the_blueprint_describes() -> None:
         "sandbox-payments",
         "live-shopify",
     }
+    # `sandbox-payments` joined them in Phase 3, and only because a refund
+    # actually went through the sandbox: the profile was deliberately held at
+    # `built = false` while the adapter had been proved against this
+    # repository's own fake, which turned out to be accepting a URL Razorpay
+    # does not have (`reports/phase3.md`, section 4).
     assert [name for name, p in profiles.items() if p["built"]] == [
         "local-free",
         "offline-test",
+        "sandbox-payments",
     ]
     # Step 7: both built profiles now run the model path, one against a
     # provider and one against recordings. That is what makes `offline-test`

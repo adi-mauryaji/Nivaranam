@@ -550,6 +550,82 @@ def test_a_release_gives_back_the_ledger_and_the_budget_together(
     assert rebuild(db, check_only=True).agrees
 
 
+def test_a_refused_refund_frees_the_line_so_the_customer_can_still_be_paid(
+    db: DbConnection,
+) -> None:
+    """H4 may not punish a customer for a provider's 404.
+
+    `refund_line` is the strong half of "a line is refunded once, ever" -- a
+    unique constraint with no state in it -- so a row left behind by a refund
+    the gateway definitely refused bars that line forever. The first real
+    Razorpay sandbox run found this: two refunds failed on a wrong URL, and
+    the replacement tickets were denied by H4 for a refund that never
+    happened.
+    """
+    seed_store(db, captured_paise=FULL)
+    doomed = _reserved(db, 30_000, key="refused-once", line_id="L1")
+    db.commit()
+    assert _lines_held(db) == ["L1"]
+
+    assert release(db, TENANT, doomed, gateway_ref=None)
+    db.commit()
+
+    assert _lines_held(db) == [], "the line is still held by a refund that never paid"
+
+    # And the proof that it is actually free: the same line reserves again.
+    again = _reserved(db, 30_000, key="paid-the-second-time", line_id="L1")
+    db.commit()
+    assert again != doomed
+    assert _lines_held(db) == ["L1"]
+    assert rebuild(db, check_only=True).agrees
+
+
+def test_rebuild_frees_a_line_an_older_release_left_held(db: DbConnection) -> None:
+    """The repair for stores that ran the version without the delete.
+
+    Written as the database can actually be found -- a `failed` refund whose
+    `refund_line` row survived -- because that is what every store running
+    before the fix has, and a fix nobody can apply to an existing store is
+    half a fix.
+    """
+    seed_store(db, captured_paise=FULL)
+    refund_id = _reserved(db, 30_000, key="old-shape", line_id="L1")
+    with db.cursor() as cur:
+        # `release` without its delete, which is exactly the old code.
+        cur.execute(
+            "update refund set state = 'failed', settled_at = now() where id = %s",
+            (refund_id,),
+        )
+        cur.execute(
+            "update order_ledger set refunded_paise = refunded_paise - 30000 "
+            "where tenant_id = %s and order_ref = %s",
+            (TENANT, ORDER),
+        )
+    db.commit()
+    assert _lines_held(db) == ["L1"]
+
+    found = rebuild(db, check_only=True)
+    assert not found.agrees
+    assert any(d.counter == "refund_line" and "L1" in d.key for d in found.disagreements), (
+        [str(d) for d in found.disagreements]
+    )
+
+    repaired = rebuild(db)
+    assert repaired.repaired >= 1
+    assert _lines_held(db) == []
+    assert rebuild(db, check_only=True).agrees
+
+
+def _lines_held(conn: DbConnection) -> list[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "select line_id from refund_line where tenant_id = %s and order_ref = %s "
+            "order by line_id",
+            (TENANT, ORDER),
+        )
+        return [row["line_id"] for row in cur.fetchall()]
+
+
 def test_a_release_leaves_the_other_refunds_on_the_order_alone(
     db: DbConnection,
 ) -> None:

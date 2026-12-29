@@ -27,7 +27,9 @@ from nivaranam.store.db import connection
 from nivaranam.store.import_csv import RefusedToImport, import_files
 from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
 from nivaranam.store.rebuild import rebuild
+from nivaranam.policy.types import PolicyLimits
 from nivaranam.store.seed import SETS, RefusedToSeed, TicketSet, seed
+from nivaranam.store.stores import MONEY_MODES, RefusedToRegister, register
 from nivaranam.web.api import create_app
 
 ENV_DATABASE_URL = "NIVARANAM_DATABASE_URL"
@@ -249,6 +251,56 @@ def cmd_import(args: argparse.Namespace) -> int:
             + "\nImport the orders file too, or those lines will never be read."
         )
     print("Safe to run again: a re-export of the same orders changes nothing.")
+    return 0
+
+
+def cmd_store(args: argparse.Namespace) -> int:
+    """Register a store, and the limits it runs under.
+
+    The one command that creates a store the seeder may not: `seed` refuses
+    any tenant whose money is not `simulated`, and a Razorpay sandbox store
+    moves test money against real payment ids. Without this, `nivaranam
+    import` wrote a seller's orders into a database that had never heard of
+    their store and the first ticket failed on a foreign key.
+
+    The limits come from `PolicyLimits`, the defaults the policy code was
+    written around, because a brand new store has no seed file to read them
+    from. `nivaranam check` prints which version is in force.
+    """
+    limits = PolicyLimits()
+    policy = {
+        "version": args.policy or resolve().policy_version,
+        # Not a field of `PolicyLimits`: the policy computes in paise and
+        # never converts, so the currency is the store's, not the rules'.
+        "currency": args.currency,
+        "auto_refund_ceiling_paise": limits.auto_refund_ceiling_paise,
+        "unprovable_ceiling_paise": limits.unprovable_ceiling_paise,
+        "unprovable_daily_store_cap_paise": limits.unprovable_daily_store_cap_paise,
+        "unprovable_window_days": limits.unprovable_window_days,
+        "damage_claim_window_days": limits.damage_claim_window_days,
+        "customer_refund_window_days": limits.customer_refund_window_days,
+        "max_refunds_in_window": limits.max_refunds_in_window,
+        "not_delivered_grace_days": limits.not_delivered_grace_days,
+    }
+    tenant_id = args.tenant or resolve().tenant_id
+    with connection(database_url()) as conn:
+        try:
+            store = register(
+                conn,
+                tenant_id=tenant_id,
+                name=args.name or tenant_id,
+                money_mode=args.money_mode,
+                policy=policy,
+            )
+        except RefusedToRegister as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 1
+        conn.commit()
+
+    print(f"store           {store.tenant_id} ({store.name})")
+    print(f"money           {store.money_mode}")
+    print(f"policy          {store.policy_version}")
+    print("created" if store.created else "already there; nothing changed")
     return 0
 
 
@@ -598,6 +650,22 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "check", help="compose the system and print what it resolved"
     ).set_defaults(func=cmd_check)
+
+    store_parser = sub.add_parser(
+        "store", help="register a store and the limits it runs under"
+    )
+    store_parser.add_argument("--tenant", default=None, help="the store's id")
+    store_parser.add_argument("--name", default=None, help="what to call it (default: its id)")
+    store_parser.add_argument(
+        "--money-mode",
+        dest="money_mode",
+        default="simulated",
+        choices=MONEY_MODES,
+        help="what its refunds move; `live` is refused (blueprint phases 6 and 7)",
+    )
+    store_parser.add_argument("--policy", default=None, help="policy version name")
+    store_parser.add_argument("--currency", default="INR", help="three-letter code")
+    store_parser.set_defaults(func=cmd_store)
 
     import_parser = sub.add_parser(
         "import", help="read a seller's CSV export into the store's records"

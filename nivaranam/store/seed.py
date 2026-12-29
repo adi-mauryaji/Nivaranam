@@ -24,10 +24,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from psycopg import sql
-
 from nivaranam.store.db import DbConnection
 from nivaranam.store import artifacts, tickets
+from nivaranam.store.stores import RefusedToRegister, write_policy_version
 
 SEEDS_DIR = Path(__file__).resolve().parents[2] / "seeds"
 SHOP_ORDERS = SEEDS_DIR / "shop_orders.json"
@@ -108,77 +107,6 @@ def _at(now: datetime, days_ago: float | None) -> datetime | None:
     if days_ago is None:
         return None
     return now - timedelta(days=days_ago)
-
-
-#: The limit columns, in the order the insert below writes them. Listed once
-#: so the seed file and the table cannot drift apart silently: a missing key
-#: is a KeyError naming the column, not a default quietly substituted.
-POLICY_COLUMNS = (
-    "currency",
-    "auto_refund_ceiling_paise",
-    "unprovable_ceiling_paise",
-    "unprovable_daily_store_cap_paise",
-    "unprovable_window_days",
-    "damage_claim_window_days",
-    "customer_refund_window_days",
-    "max_refunds_in_window",
-    "not_delivered_grace_days",
-)
-
-
-def _policy_version(conn: DbConnection, policy: dict[str, Any]) -> str:
-    """Write the limits the labels assume. Append-only, so never updated.
-
-    The numbers come from the seed file rather than from `PolicyLimits`,
-    because `store/` may not import `policy/` -- and because a label and the
-    `policy_version` row it assumes should have exactly one source.
-    """
-    version = str(policy["version"])
-    # Composed with `sql.Identifier` rather than f-strings. The column names
-    # come from a constant here, but the habit is the point: psycopg types
-    # `execute` to refuse a plain `str` exactly so this question gets asked.
-    statement = sql.SQL(
-        "insert into policy_version (version, {columns}) values ({places}) "
-        "on conflict do nothing"
-    ).format(
-        columns=sql.SQL(", ").join(sql.Identifier(c) for c in POLICY_COLUMNS),
-        places=sql.SQL(", ").join(sql.Placeholder() * (len(POLICY_COLUMNS) + 1)),
-    )
-    with conn.cursor() as cur:
-        cur.execute(statement, (version, *(policy[column] for column in POLICY_COLUMNS)))
-
-        # **`on conflict do nothing` is silent about disagreement, and now
-        # there are two seed files.** If a second set claims the same version
-        # name with different numbers, the first one seeded wins and every
-        # label in the second is being scored against limits it was not
-        # written for -- with nothing in any output to say so. The row is
-        # append-only, so the only safe answer is to refuse.
-        cur.execute(
-            sql.SQL("select {columns} from policy_version where version = %s").format(
-                columns=sql.SQL(", ").join(sql.Identifier(c) for c in POLICY_COLUMNS)
-            ),
-            (version,),
-        )
-        stored = cur.fetchone()
-
-    if stored is not None:
-        differs = {
-            column: (stored[column], policy[column])
-            for column in POLICY_COLUMNS
-            if str(stored[column]) != str(policy[column])
-        }
-        if differs:
-            detail = ", ".join(
-                f"{column}: stored {was!r}, this file says {wants!r}"
-                for column, (was, wants) in sorted(differs.items())
-            )
-            raise RefusedToSeed(
-                f"policy_version {version!r} already exists with different limits ({detail}). "
-                f"A labelled set must be scored against the limits it was written for, so "
-                f"give this set its own version name rather than reusing one."
-            )
-
-    return version
 
 
 def _tenant(conn: DbConnection, tenant: dict[str, Any]) -> str:
@@ -622,7 +550,15 @@ def seed_store(
             f"{tenant_id!r} and {tickets_doc['tenant_id']!r}"
         )
 
-    policy_version = _policy_version(conn, tickets_doc["policy"])
+    try:
+        policy_version = write_policy_version(conn, tickets_doc["policy"])
+    except RefusedToRegister as exc:
+        # The generic writer cannot know what a labelled set is, and that is
+        # the part worth saying: a set scored against limits it was not
+        # written for is a set whose every label is quietly wrong.
+        raise RefusedToSeed(
+            f"{exc} A labelled set must be scored against the limits it was written for."
+        ) from exc
 
     for order in orders_doc["orders"]:
         _one_order(conn, tenant_id, order, now)

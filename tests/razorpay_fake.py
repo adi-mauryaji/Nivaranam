@@ -85,13 +85,22 @@ class FakeRazorpay:
         if parts[-1] == "refunds" and "payments" not in parts:
             return httpx.Response(200, json={"entity": "collection", "count": 0, "items": []})
 
-        if len(parts) >= 3 and parts[-1] == "refunds" and parts[-3] == "payments":
+        # **Route the way Razorpay routes, which is not symmetrical.** Filing
+        # a refund is `POST /payments/{id}/refund`; listing them is
+        # `GET /payments/{id}/refunds`. This fake used to accept either verb on
+        # the plural path, so the adapter posted to the plural one and every
+        # test here passed -- until the first real sandbox refund came back
+        # `404 no Route matched with those values`. A fake that is more
+        # forgiving than the thing it stands in for proves nothing about the
+        # thing it stands in for.
+        if len(parts) >= 3 and parts[-3] == "payments":
             payment_ref = parts[-2]
-            if request.method == "POST":
+            if request.method == "POST" and parts[-1] == "refund":
                 return self._create(request, payment_ref)
-            return self._list(request, payment_ref)
+            if request.method == "GET" and parts[-1] == "refunds":
+                return self._list(request, payment_ref)
 
-        return httpx.Response(404, json={"error": {"code": "BAD_REQUEST_ERROR"}})
+        return httpx.Response(404, json={"message": "no Route matched with those values"})
 
     # --- the two endpoints ---------------------------------------------------
 

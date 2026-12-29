@@ -43,6 +43,15 @@ profiles.local.toml
 !/reports/load-run-model-1.2.json
 !/reports/load-run-model-2.2.json
 !/reports/load-run-model-3.0.json
+
+# Same rule again, for Phase 3: the report, its harness, and the two files it
+# quotes. The payment and refund ids in them are masked; the unmasked ones
+# stay in `var/sandbox/`, which is ignored above, because they belong to
+# somebody's account and a reader can do nothing with them.
+!/reports/phase3.md
+!/reports/phase3.py
+!/reports/phase3-probe.json
+!/reports/phase3-verified.json
 # Runtime output: the inbox_log adapter writes one JSON per reply here.
 /var/
 .hypothesis/

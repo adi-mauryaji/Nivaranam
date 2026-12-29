@@ -75,11 +75,33 @@ class TestTheRequest:
         adapter.send(an_instruction(payment_ref="pay_FIKOnlyii5QGNx"))
 
         sent = creates(provider)[0]
-        assert sent.url.path.endswith("/payments/pay_FIKOnlyii5QGNx/refunds")
+        # **Singular.** Razorpay files a refund at
+        # `POST /payments/{id}/refund` and lists them at
+        # `GET /payments/{id}/refunds`; this assertion used to name the plural
+        # path, and so did the adapter, and so did the fake -- three copies of
+        # one mistake agreeing with each other until the sandbox answered
+        # `404 no Route matched with those values`.
+        assert sent.url.path.endswith("/payments/pay_FIKOnlyii5QGNx/refund")
+        assert not sent.url.path.endswith("/refunds")
 
         flat = json.dumps(json.loads(sent.content)).lower()
         for forbidden in ("account", "ifsc", "upi", "vpa", "card", "payee", "beneficiary"):
             assert forbidden not in flat, f"{forbidden} reached the wire"
+
+    def test_the_lookup_reads_the_plural_path_the_create_does_not_write(self) -> None:
+        """The other half of the asymmetry, so the pair cannot drift again.
+
+        One of these two paths is wrong at any moment the adapter is wrong,
+        and the fake now 404s like Razorpay does -- but only a test that names
+        both keeps someone from "fixing" the listing to match the create.
+        """
+        adapter, provider = a_gateway()
+
+        adapter.lookup("pay_FIKOnlyii5QGNx", "nv-t-dev-00001")
+
+        reads = [r for r in provider.requests if r.method == "GET"]
+        assert reads, "the lookup sent nothing"
+        assert reads[-1].url.path.endswith("/payments/pay_FIKOnlyii5QGNx/refunds")
 
     def test_the_key_travels_as_the_header_and_as_the_receipt(self) -> None:
         """Both, because the header alone is what the blueprint warns about."""

@@ -268,8 +268,16 @@ class RazorpayRefunds:
         }
 
         try:
+            # **Singular to create, plural to read, and the two are not a
+            # typo.** `POST /payments/{id}/refund` files one;
+            # `GET /payments/{id}/refunds` lists them. Razorpay's own
+            # documentation gives the plural for both in some pages, and its
+            # API answers the plural POST with Kong's `404 no Route matched
+            # with those values` -- which is what the first real sandbox
+            # refund got, after every test here passed against a fake that
+            # accepted whichever path it was given.
             response = client.post(
-                f"payments/{instruction.payment_ref}/refunds",
+                f"payments/{instruction.payment_ref}/refund",
                 json=body,
                 headers={"X-Refund-Idempotency": instruction.idempotency_key},
                 timeout=httpx.Timeout(SEND_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),

@@ -56,10 +56,14 @@ class SeededPostgresRecords:
             with self._open().cursor() as cur:
                 cur.execute("select count(*) as n from shop.orders")
                 row = cur.fetchone()
-            seeded = int(row["n"]) if row else 0
+            orders = int(row["n"]) if row else 0
         except (psycopg.Error, RecordsUnavailable) as exc:
             return Health(name=NAME, ok=False, detail=exc.__class__.__name__)
-        return Health(name=NAME, ok=True, detail=f"{seeded} invented order(s)")
+        # Not "invented": since Phase 3 these rows can be a seller's own,
+        # imported from their CSV export into a store the seeder is not
+        # allowed to touch. The adapter cannot tell the two apart, so it says
+        # what it can count instead of guessing where the rows came from.
+        return Health(name=NAME, ok=True, detail=f"{orders} order(s) in the store")
 
     def close(self) -> None:
         if self._conn is not None:

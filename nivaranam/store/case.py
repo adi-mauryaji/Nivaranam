@@ -114,6 +114,12 @@ def load_ledger_facts(
             row = cur.fetchone()
             ours = int(row["total"]) if row else 0
 
+            # No state filter, and that is deliberate: `refund_line` holds a
+            # row only while the refund's money counts. `refunds.release`
+            # deletes the rows of a refund the gateway definitely refused, in
+            # the same transaction as the state change, and `rebuild` removes
+            # any that an older version left behind. One mechanism, named
+            # here so the missing filter does not read like an oversight.
             cur.execute(
                 "select line_id from refund_line where tenant_id = %s and order_ref = %s "
                 "order by line_id",

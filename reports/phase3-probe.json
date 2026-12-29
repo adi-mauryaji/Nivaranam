@@ -1,0 +1,33 @@
+{
+  "asked_twice": {
+    "payment": "pay_...TMUM",
+    "first": {
+      "status": "settled",
+      "gateway_ref": "rfnd...EVzc",
+      "detail": "razorpay status processed"
+    },
+    "second": {
+      "status": "settled",
+      "gateway_ref": "rfnd...EVzc",
+      "detail": "already filed under this key, found by receipt rather than by header; razorpay status processed"
+    },
+    "refunds_at_razorpay": [
+      {
+        "id": "rfnd...EVzc",
+        "amount": 25000,
+        "status": "processed"
+      }
+    ]
+  },
+  "over_capture": {
+    "payment": "pay_...xjd5",
+    "asked_paise": 25000,
+    "captured_paise": 15000,
+    "result": {
+      "status": "rejected",
+      "gateway_ref": null,
+      "detail": "razorpay refused it: BAD_REQUEST_ERROR The refund amount provided is greater than amount captured NA"
+    },
+    "refunds_at_razorpay": 0
+  }
+}

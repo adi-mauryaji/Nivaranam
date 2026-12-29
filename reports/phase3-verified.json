@@ -1,0 +1,66 @@
+[
+  {
+    "case": "NIV-SB-01",
+    "proves": "a full refund, automatic, end to end",
+    "payment": "pay_...lwr1",
+    "captured_paise": 30000,
+    "refunded_paise": 30000,
+    "refunds": [
+      {
+        "id": "rfnd...lHpQ",
+        "amount_paise": 30000,
+        "status": "processed"
+      }
+    ]
+  },
+  {
+    "case": "NIV-SB-02",
+    "proves": "a partial refund: the goods are refunded, the shipping is not",
+    "payment": "pay_...a1tn",
+    "captured_paise": 50000,
+    "refunded_paise": 30000,
+    "refunds": [
+      {
+        "id": "rfnd...ZiJx",
+        "amount_paise": 30000,
+        "status": "processed"
+      }
+    ]
+  },
+  {
+    "case": "NIV-SB-03",
+    "proves": "the same refund asked for twice pays once",
+    "payment": "pay_...TMUM",
+    "captured_paise": 25000,
+    "refunded_paise": 25000,
+    "refunds": [
+      {
+        "id": "rfnd...EVzc",
+        "amount_paise": 25000,
+        "status": "processed"
+      }
+    ]
+  },
+  {
+    "case": "NIV-SB-04",
+    "proves": "more than was captured is refused",
+    "payment": "pay_...xjd5",
+    "captured_paise": 15000,
+    "refunded_paise": 0,
+    "refunds": []
+  },
+  {
+    "case": "NIV-SB-05",
+    "proves": "past the auto ceiling: a person approves, then it pays",
+    "payment": "pay_...DKWP",
+    "captured_paise": 250000,
+    "refunded_paise": 250000,
+    "refunds": [
+      {
+        "id": "rfnd...eRv7",
+        "amount_paise": 250000,
+        "status": "processed"
+      }
+    ]
+  }
+]

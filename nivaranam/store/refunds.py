@@ -370,6 +370,19 @@ def release(
                     (row["amount_paise"], tenant_id, row["counted_on"]),
                 )
 
+            # **H4's rows come back too, and this was missing.** `refund_line`
+            # carries the strong half of "a line is refunded once, ever": a
+            # unique constraint with no state in it. Leaving the rows of a
+            # refund the gateway definitely refused does not make H4 stricter,
+            # it makes a customer who is owed money unpayable for that line
+            # forever, because a provider answered once with a 404. Found by
+            # the first real Razorpay sandbox run, where two refunds failed on
+            # a wrong URL and the replacement tickets were then denied by H4.
+            cur.execute(
+                "delete from refund_line where tenant_id = %s and refund_id = %s",
+                (tenant_id, refund_id),
+            )
+
     return True
 
 
