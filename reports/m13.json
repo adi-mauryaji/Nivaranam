@@ -1,0 +1,20 @@
+{
+  "answers": 11,
+  "reviewers": [
+    "Aditya Maurya"
+  ],
+  "approved": 3,
+  "refused": 8,
+  "break_seconds": 300,
+  "gaps_measured": 10,
+  "gaps_excluded_as_breaks": 0,
+  "first_answer_excluded": 1,
+  "median_seconds": 27.5,
+  "median_seconds_untrimmed": 27.5,
+  "mean_seconds": 44.6,
+  "fastest_seconds": 11.7,
+  "slowest_seconds": 123.5,
+  "estimate_seconds": 120,
+  "review_hours_per_day_at_10k_tickets_20pct": 15.3,
+  "p95_seconds": 100.7
+}

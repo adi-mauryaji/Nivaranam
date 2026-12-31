@@ -68,7 +68,15 @@ def tenant() -> str:
 
 
 def cmd_queue() -> int:
-    """What is waiting for a person, before anybody starts."""
+    """What is waiting for a person, before anybody starts.
+
+    A **parked `approve` stage**, not merely an `outcome = human` decision,
+    because the two are not the same count. A ticket that names no order
+    reaches a person too (ADR-014), but there is nothing to approve -- no
+    amount and no payment -- so its `approve` stage is skipped and the reply
+    asks for the order number instead. Counting those made this harness
+    report 12 where the desk showed 11.
+    """
     with connect() as conn, conn.cursor() as cur:
         cur.execute(
             """
@@ -76,6 +84,8 @@ def cmd_queue() -> int:
                    coalesce(t.order_ref, '(no order)') as order_ref, t.body
               from decision d
               join ticket t on t.tenant_id = d.tenant_id and t.id = d.ticket_id
+              join ticket_stage s on s.tenant_id = d.tenant_id and s.ticket_id = d.ticket_id
+                   and s.stage = 'approve' and s.status = 'pending'
               left join approval a on a.tenant_id = d.tenant_id and a.decision_id = d.id
              where d.tenant_id = %s and d.outcome = 'human' and a.id is null
              order by d.id
