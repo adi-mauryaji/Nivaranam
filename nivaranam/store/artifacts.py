@@ -33,6 +33,11 @@ class DecisionRow:
     findings: list[dict[str, Any]]
     line_item_ids: tuple[str, ...]
     payment_ref: str | None
+    #: The records could not establish this claim. The refund written against
+    #: this decision copies it, and S2's daily allowance is counted from those
+    #: refund rows -- so this is the field that decides whether the money comes
+    #: out of the allowance as well as out of the order.
+    unprovable: bool
     created_at: datetime
 
 
@@ -169,6 +174,7 @@ def save_decision(
     findings: list[dict[str, str]],
     line_item_ids: tuple[str, ...],
     payment_ref: str | None,
+    unprovable: bool,
 ) -> int:
     """Write the decision.
 
@@ -182,8 +188,8 @@ def save_decision(
         cur.execute(
             "insert into decision (tenant_id, ticket_id, outcome, amount_paise, "
             "proposed_amount_paise, currency, money_mode, policy_version, reason, findings, "
-            "line_item_ids, payment_ref) "
-            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            "line_item_ids, payment_ref, unprovable) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (
                 tenant_id,
                 ticket_id,
@@ -197,6 +203,7 @@ def save_decision(
                 json.dumps(findings),
                 list(line_item_ids),
                 payment_ref,
+                unprovable,
             ),
         )
         row = cur.fetchone()
@@ -220,6 +227,7 @@ def _decision_from(row: dict[str, Any]) -> DecisionRow:
         findings=findings if isinstance(findings, list) else json.loads(findings),
         line_item_ids=tuple(row["line_item_ids"]),
         payment_ref=None if row["payment_ref"] is None else str(row["payment_ref"]),
+        unprovable=bool(row["unprovable"]),
         created_at=row["created_at"],
     )
 

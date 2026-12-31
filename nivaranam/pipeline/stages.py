@@ -459,6 +459,7 @@ def run_decide(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
         ],
         line_item_ids=decision.line_item_ids,
         payment_ref=decision.payment_ref,
+        unprovable=decision.unprovable,
     )
     return _done()
 
@@ -553,6 +554,7 @@ def run_approve(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
         ],
         line_item_ids=fresh.line_item_ids,
         payment_ref=fresh.payment_ref,
+        unprovable=fresh.unprovable,
     )
     return _done()
 
@@ -728,7 +730,13 @@ def run_refund(conn: DbConnection, deps: Deps, work: Claimed) -> StageResult:
         currency=decision.currency,
         money_mode=deps.money_mode.value,
         payment_ref=payment_ref,
-        unprovable=decision.reason == "refund_unprovable_allowance",
+        # From the decision, never from its reason. An automatic unprovable
+        # refund says `refund_unprovable_allowance`; the same claim approved by
+        # a person says `refund_approved_by_a_person`, and reading the string
+        # meant every approved damaged-item refund was paid out of S2's daily
+        # allowance without being counted against it -- so a reviewer waiving
+        # the cap once left the whole cap still spendable by the policy.
+        unprovable=decision.unprovable,
         idempotency_key=idempotency_key,
         lines=tuple(
             RefundLine(line_id=line_id, amount_paise=_line_amount(order, line_id))

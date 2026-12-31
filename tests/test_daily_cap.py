@@ -23,10 +23,13 @@ import pytest
 from nivaranam.bootstrap import build
 from nivaranam.pipeline.worker import drain
 from nivaranam.ports.investigator import ClaimAssessment, ClaimType
+from nivaranam.store import artifacts, audit
 from nivaranam.store import tickets as queue
+from nivaranam.store.approvals import waiting_for_a_person
 from nivaranam.store.db import DbConnection
 from nivaranam.store.rebuild import rebuild
 from nivaranam.store.seed import _one_order, seed_store
+from nivaranam.store.tickets import Stage
 
 TENANT = "t-dev"
 
@@ -245,4 +248,108 @@ def test_a_claim_the_records_can_prove_does_not_spend_the_days_allowance(
     assert row is not None and int(row["spent"]) == 0, (
         "a provable refund spent the unprovable allowance, which would make the cap "
         "a cap on every refund in the store"
+    )
+
+
+# --- the allowance a person waived is still the allowance --------------------
+
+
+@pytest.mark.db
+def test_a_refund_a_person_approved_still_spends_the_days_unprovable_allowance(
+    system, db: DbConnection
+) -> None:
+    """Waiving S2 means paying past it once, not paying outside the count.
+
+    A reviewer can agree that one claim the records cannot prove is worth
+    paying. What they cannot do is make it provable -- so the money still
+    comes out of the day's unprovable allowance, and the next automatic claim
+    sees a smaller one. If the approved refund is not counted, the store's cap
+    is quietly spendable twice: once by the person and again by the policy,
+    which is exactly the control S2 exists to be.
+
+    `refund.unprovable` is what the counter is built from (`store/rebuild.py`
+    recomputes it from these rows), so the flag is the whole of it.
+    """
+    now = datetime.now(tz=UTC)
+    over_the_ceiling = CEILING_PAISE + 10_000
+    _one_order(
+        db,
+        TENANT,
+        {
+            "order_ref": "ORD-WAIVED",
+            "customer_ref": "cust-waived",
+            "status": "delivered",
+            "placed_days_ago": 4,
+            "promised_days_ago": 2,
+            "delivered_days_ago": 1,
+            "lines": [
+                {"line_id": "L1", "description": "Ceramic mug", "amount_paise": over_the_ceiling}
+            ],
+            "payments": [
+                {
+                    "payment_ref": "pay-waived",
+                    "amount_paise": over_the_ceiling,
+                    "captured": True,
+                }
+            ],
+        },
+        now,
+    )
+    ticket, _ = queue.intake(
+        db,
+        tenant_id=TENANT,
+        customer_ref="cust-waived",
+        order_ref="ORD-WAIVED",
+        subject="Mug tuta hua aaya",
+        body="Mug ke handle par crack hai, box kholte hi dikh gaya. Paise wapas chahiye.",
+        source="test",
+        data_origin="synthetic",
+    )
+    db.commit()
+
+    deps = replace(system.deps, investigator=EveryTicketIsADamagedItem())
+    drain(system.settings.database_url, deps, TENANT)
+
+    # Over the per-claim ceiling, so S2 sends it to a person with the figure.
+    waiting = waiting_for_a_person(db, TENANT)
+    assert len(waiting) == 1, waiting
+    assert [f["code"] for f in waiting[0].findings] == ["S2"]
+    assert waiting[0].proposed_amount_paise == over_the_ceiling
+
+    artifacts.save_approval(
+        db, TENANT, waiting[0].decision_id, reviewer="adi", approved=True, note="photos seen"
+    )
+    queue.wake(db, TENANT, ticket.id, Stage.APPROVE)
+    db.commit()
+
+    drain(system.settings.database_url, deps, TENANT)
+
+    with db.cursor() as cur:
+        cur.execute(
+            "select amount_paise, unprovable, state from refund "
+            "where tenant_id = %s and order_ref = 'ORD-WAIVED'",
+            (TENANT,),
+        )
+        refund = cur.fetchone()
+    assert refund is not None, "the approval never became a refund"
+    assert int(refund["amount_paise"]) == over_the_ceiling
+    assert refund["unprovable"] is True, (
+        "a damaged-item claim is unprovable however it was approved: no record can show "
+        "the condition an item arrived in, and a reviewer saying yes does not change that"
+    )
+
+    with db.cursor() as cur:
+        cur.execute(
+            "select unprovable_refunded_paise as spent from daily_budget "
+            "where tenant_id = %s and day = (now() at time zone 'UTC')::date",
+            (TENANT,),
+        )
+        day = cur.fetchone()
+    assert day is not None and int(day["spent"]) == over_the_ceiling, (
+        "the day's allowance did not move, so the next automatic claim gets to spend it again"
+    )
+
+    assert rebuild(db, check_only=True).agrees
+    assert audit.violations(db, TENANT) == [], (
+        "the audit disagrees with the refund it is auditing"
     )

@@ -67,6 +67,18 @@ class Decision:
     findings: tuple[RuleFinding, ...] = field(default=())
     line_item_ids: tuple[str, ...] = field(default=())
     payment_ref: str | None = None
+    #: The records could not establish this claim -- `ProofStatus.UNPROVABLE`,
+    #: which only `damaged_or_wrong_item` reaches. It describes the claim, not
+    #: the money, so a `human` or `deny` answer about a damaged item carries it
+    #: too.
+    #:
+    #: **It is here because the reason string cannot be read for it.** A refund
+    #: reached automatically says `refund_unprovable_allowance`; the same claim
+    #: approved by a person says `refund_approved_by_a_person`, and the proof
+    #: it was decided on is gone from the sentence. The refund stage used to
+    #: infer the flag from that string, so every approved damaged-item refund
+    #: was paid out of S2's daily allowance without being counted against it.
+    unprovable: bool = False
 
 
 def decide(
@@ -99,6 +111,7 @@ def decide(
         amount_paise: int = 0,
         findings: tuple[RuleFinding, ...] = (),
         payment_ref: str | None = None,
+        unprovable: bool = False,
     ) -> Decision:
         return Decision(
             outcome=outcome,
@@ -107,6 +120,7 @@ def decide(
             currency=currency,
             policy_version=limits.version,
             reason=reason,
+            unprovable=unprovable,
             findings=findings,
             line_item_ids=assessment.line_item_ids,
             payment_ref=payment_ref,
@@ -177,6 +191,8 @@ def decide(
             ),
         )
 
+    unprovable = proof.status is ProofStatus.UNPROVABLE
+
     if proof.status is ProofStatus.NEEDS_HUMAN:
         # The records show a problem they cannot size. No rule fired and no
         # rule needs to: there is simply no figure for code to pay.
@@ -188,7 +204,9 @@ def decide(
         if s5 is not None:
             return answer(Outcome.HUMAN, "records_do_not_support_the_claim", findings=(s5,))
         return answer(
-            Outcome.DENY, "records_do_not_support_the_claim", findings=_note("proof", proof.detail)
+            Outcome.DENY,
+            "records_do_not_support_the_claim",
+            findings=_note("proof", proof.detail),
         )
 
     # 3. The remaining hard rules, against the figure the records support.
@@ -197,13 +215,14 @@ def decide(
         h4_line_not_already_refunded(order, assessment.line_item_ids),
     )
     if hard:
-        return answer(Outcome.DENY, "hard_rule_violated", findings=hard)
+        return answer(Outcome.DENY, "hard_rule_violated", findings=hard, unprovable=unprovable)
 
     if proof.amount_paise <= 0:
         return answer(
             Outcome.HUMAN,
             "nothing_to_refund",
             findings=_note("H2", "the named lines come to nothing"),
+            unprovable=unprovable,
         )
 
 
@@ -218,7 +237,11 @@ def decide(
     )
     if soft and not waived:
         return answer(
-            Outcome.HUMAN, "needs_review", amount_paise=proof.amount_paise, findings=soft
+            Outcome.HUMAN,
+            "needs_review",
+            amount_paise=proof.amount_paise,
+            findings=soft,
+            unprovable=unprovable,
         )
 
     if soft:
@@ -231,6 +254,7 @@ def decide(
             amount_paise=proof.amount_paise,
             findings=soft,
             payment_ref=proof.payment_ref,
+            unprovable=unprovable,
         )
 
     return answer(
@@ -238,6 +262,7 @@ def decide(
         _reason_for(proof),
         amount_paise=proof.amount_paise,
         payment_ref=proof.payment_ref,
+        unprovable=unprovable,
     )
 
 
