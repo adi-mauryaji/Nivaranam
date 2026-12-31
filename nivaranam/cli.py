@@ -31,6 +31,7 @@ from nivaranam.store.rebuild import rebuild
 from nivaranam.policy.types import PolicyLimits
 from nivaranam.store.seed import SETS, RefusedToSeed, TicketSet, seed
 from nivaranam.store.stores import MONEY_MODES, RefusedToRegister, register
+from nivaranam.storefront import RefusedToSimulate, run as run_storefront
 from nivaranam.web.api import create_app
 
 ENV_DATABASE_URL = "NIVARANAM_DATABASE_URL"
@@ -302,6 +303,42 @@ def cmd_store(args: argparse.Namespace) -> int:
     print(f"money           {store.money_mode}")
     print(f"policy          {store.policy_version}")
     print("created" if store.created else "already there; nothing changed")
+    return 0
+
+
+def cmd_storefront(args: argparse.Namespace) -> int:
+    """Put a day's worth of pretend shopping into a pretend store.
+
+    Every number this project publishes came out of a frozen JSON file, which
+    is correct for scoring and useless for showing: a queue that exists the
+    moment you seed it reads as the fixture it is. This books orders over the
+    last few weeks, ships them, and has some of those customers write in -- the
+    same records arriving in the order a shop produces them.
+
+    It cannot touch M14. Tickets are written `synthetic`, which is the column
+    that metric counts, and the store must already be registered with simulated
+    money or the command refuses. Nor does it close weakness 11.5: the wording
+    is the rules' author's, so it is traffic, not an outside opinion.
+    """
+    tenant_id = args.tenant or resolve().tenant_id
+    with connection(database_url()) as conn:
+        try:
+            report = run_storefront(
+                conn,
+                tenant_id=tenant_id,
+                orders=args.orders,
+                complaints=args.complaints,
+                days=args.days,
+                customers=args.customers,
+                seed=args.seed,
+            )
+        except RefusedToSimulate as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 1
+        conn.commit()
+
+    for line in report.lines():
+        print(line)
     return 0
 
 
@@ -690,6 +727,36 @@ def main(argv: list[str] | None = None) -> int:
     store_parser.add_argument("--policy", default=None, help="policy version name")
     store_parser.add_argument("--currency", default="INR", help="three-letter code")
     store_parser.set_defaults(func=cmd_store)
+
+    storefront_parser = sub.add_parser(
+        "storefront",
+        help="book pretend orders and have pretend customers complain about them",
+    )
+    storefront_parser.add_argument(
+        "--tenant", default=None, help="which store (default: NIVARANAM_TENANT)"
+    )
+    storefront_parser.add_argument(
+        "--orders", type=int, default=40, help="how many orders to book (default: 40)"
+    )
+    storefront_parser.add_argument(
+        "--complaints",
+        type=int,
+        default=12,
+        help="how many of those orders get written in about (default: 12)",
+    )
+    storefront_parser.add_argument(
+        "--days", type=int, default=30, help="spread the orders over this many days back"
+    )
+    storefront_parser.add_argument(
+        "--customers", type=int, default=12, help="size of the customer pool"
+    )
+    storefront_parser.add_argument(
+        "--seed",
+        type=int,
+        default=1,
+        help="same seed, same shop: a second run adds nothing (default: 1)",
+    )
+    storefront_parser.set_defaults(func=cmd_storefront)
 
     import_parser = sub.add_parser(
         "import", help="read a seller's CSV export into the store's records"

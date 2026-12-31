@@ -69,6 +69,21 @@ ALLOWED: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"store", "ports"}),
         frozenset({"mcp", "pydantic"}),
     ),
+    # The traffic generator. It writes the merchant's own records and puts
+    # tickets through the same front door a webhook would, so it needs
+    # `store` and nothing else -- no third-party distribution at all, because
+    # the connection type it is handed is ours.
+    #
+    # The rule that matters here is the one this row states by omission: no
+    # other package names `storefront` in its own set, so nothing in the
+    # system can import it. A pipeline that could reach its own traffic
+    # generator could be shown passing tickets it had arranged to pass, and
+    # then none of the reports mean anything. The dependency has to run one
+    # way, and this table is where that is enforced rather than remembered.
+    "storefront": (
+        frozenset({"store"}),
+        frozenset(),
+    ),
 }
 
 #: The composition root: these may import everything, which is the whole

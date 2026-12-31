@@ -59,6 +59,11 @@ profiles.local.toml
 !/reports/phase3-probe.json
 !/reports/phase3-verified.json
 
+# The storefront's report. No run files beside it: its figures come from a
+# command anyone can re-run against their own database with the seed the
+# report prints, which is cheaper to check than a JSON dump of one sitting.
+!/reports/storefront.md
+
 # M13's harness, and the measurement when it exists. The queue it measures is
 # the 30 development tickets, so there is nothing here from anybody's store.
 !/reports/m13.py
@@ -67,3 +72,7 @@ profiles.local.toml
 # Runtime output: the inbox_log adapter writes one JSON per reply here.
 /var/
 .hypothesis/
+
+# Playwright MCP writes screenshots and a browser profile here when the
+# visual loop runs. Build output of a review, not of the project.
+.playwright-mcp/
