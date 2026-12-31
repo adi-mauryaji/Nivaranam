@@ -156,7 +156,7 @@ nivaranam/
 frontend/     the desk: React, TypeScript, Vite; built into web/static/
 ```
 
-Which package may import which is itself a test. 1045 tests, pyright clean, exact
+Which package may import which is itself a test. 1046 tests, pyright clean, exact
 version pins; the suite runs on every push against a real PostgreSQL, and fails
 if more than one test skipped — because the database tests skip themselves when
 there is no database, and a green tick over tests that never ran is worse than a
