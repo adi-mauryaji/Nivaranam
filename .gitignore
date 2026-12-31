@@ -1,4 +1,7 @@
-# Design source: stays on this machine only, never on GitHub (vault DECISIONS ADR-003)
+# Design source: stays on this machine only, never on GitHub (vault DECISIONS ADR-003).
+# The local copy is deleted -- the blueprint lives in the vault (ADR-006), which is
+# where it was amended. The rule stays so a copy dropped back in here cannot be
+# committed by accident.
 Nivaranam-blueprint.md
 
 # Claude Code / KYROS local state
