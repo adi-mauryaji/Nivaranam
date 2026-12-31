@@ -42,6 +42,12 @@ from psycopg.rows import DictRow, dict_row
 ROOT = Path(__file__).resolve().parent.parent
 #: The blueprint's estimate, which this report exists to replace.
 ESTIMATE_SECONDS = 120
+#: What the staffing math is told to assume, set by the human above the
+#: measured median. The median below comes from one sitting by one reviewer who
+#: wrote the policy, so it is a floor rather than a staffed desk's pace; a plan
+#: built on a floor understaffs. This figure is a planning assumption and is
+#: never reported as a measurement -- both numbers are printed, labelled.
+PLAN_SECONDS = 40
 #: Longer than this between two answers and the reviewer was not reviewing.
 BREAK_SECONDS = 300
 
@@ -170,11 +176,15 @@ def cmd_measure(break_seconds: int) -> int:
         "fastest_seconds": round(seconds[0], 1),
         "slowest_seconds": round(seconds[-1], 1),
         "estimate_seconds": ESTIMATE_SECONDS,
+        "plan_seconds": PLAN_SECONDS,
         # The number weakness 11.3 is built on, recomputed from the measurement
         # instead of from the estimate. The 20% share is the blueprint's; M6
         # from the frozen hundred is in `reports/phase1.md`.
         "review_hours_per_day_at_10k_tickets_20pct": round(
             10_000 * 0.20 * statistics.median(seconds) / 3600, 1
+        ),
+        "review_hours_per_day_at_plan_seconds": round(
+            10_000 * 0.20 * PLAN_SECONDS / 3600, 1
         ),
     }
     if len(seconds) >= 8:
@@ -197,9 +207,12 @@ def cmd_measure(break_seconds: int) -> int:
         print(f"p95                  {summary['p95_seconds']}s")
     print(f"fastest / slowest    {summary['fastest_seconds']}s / {summary['slowest_seconds']}s")
     print(f"blueprint's estimate {ESTIMATE_SECONDS}s")
+    print(f"staffing plans on    {PLAN_SECONDS}s a ticket (assumption, not a measurement)")
     print(
         "10,000 tickets a day, 20% to a person: "
-        f"{summary['review_hours_per_day_at_10k_tickets_20pct']} review hours a day"
+        f"{summary['review_hours_per_day_at_10k_tickets_20pct']} review hours a day at the "
+        f"measured median, {summary['review_hours_per_day_at_plan_seconds']} at the plan's "
+        f"{PLAN_SECONDS}s"
     )
     if breaks:
         print("\nbreaks (not counted as review time):")

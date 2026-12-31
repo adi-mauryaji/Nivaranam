@@ -15,6 +15,8 @@
   "fastest_seconds": 11.7,
   "slowest_seconds": 123.5,
   "estimate_seconds": 120,
+  "plan_seconds": 40,
   "review_hours_per_day_at_10k_tickets_20pct": 15.3,
+  "review_hours_per_day_at_plan_seconds": 22.2,
   "p95_seconds": 100.7
 }
