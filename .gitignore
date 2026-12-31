@@ -4,6 +4,9 @@
 # committed by accident.
 Nivaranam-blueprint.md
 
+# CI writes this for the skip guard; it is a run's output, not the repo's.
+report.xml
+
 # Claude Code / KYROS local state
 .claude/
 .kyros/

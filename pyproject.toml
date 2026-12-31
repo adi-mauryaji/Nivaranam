@@ -31,6 +31,12 @@ dev = [
     # actually supports. `nivaranam/` still imports `httpx`, and no object
     # crosses between the two -- `tests/test_desk.py` names neither (ADR-064).
     "httpx2==2.18.2",
+    # Pinned and in the project rather than left to whatever is on the
+    # machine: "pyright 0 errors" has to mean the same thing on this
+    # laptop and in CI, and a checker that moves on its own turns a
+    # green run into an opinion. It brings `nodeenv`, which fetches Node
+    # on first use.
+    "pyright==1.1.414",
 ]
 
 [build-system]

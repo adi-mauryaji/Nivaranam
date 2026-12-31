@@ -1,0 +1,105 @@
+# The suite, on every push, against a real PostgreSQL.
+#
+# Two things this file is careful about.
+#
+# **A run without a database proves almost nothing.** Half the money rules are
+# CHECK constraints and row locks, and `tests/conftest.py` skips the database
+# tests with a friendly message when it cannot connect -- which, on CI, would
+# be a green tick over hundreds of tests that never ran. The last step counts
+# the skips and fails if there is more than the one that is meant to skip.
+#
+# **Actions are pinned by commit**, the way `uv.lock` pins Python packages: a
+# tag can be moved to point at different code, a commit cannot.
+
+name: tests
+
+on:
+  push:
+    branches: [master, "feat/**"]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+# Read-only. Nothing here publishes, comments or writes to the repository.
+permissions:
+  contents: read
+
+# A second push to the same branch makes the first run pointless.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      db:
+        # The same major version development runs on, and the same UTC server
+        # timezone: `date` columns carry the S2 daily budget, so a server in
+        # another zone would move the day boundary under the tests.
+        image: postgres:18
+        env:
+          POSTGRES_USER: nivaranam
+          POSTGRES_PASSWORD: nivaranam-local-only
+          POSTGRES_DB: nivaranam
+          TZ: UTC
+          PGTZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nivaranam -d nivaranam"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    env:
+      # `nivaranam_test`, created by the fixtures on first use, and named in
+      # its own variable rather than derived from NIVARANAM_DATABASE_URL --
+      # conftest.py explains what deriving it once cost.
+      NIVARANAM_TEST_DATABASE_URL: postgresql://nivaranam:nivaranam-local-only@127.0.0.1:5432/nivaranam_test
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      # --locked, so a lock file that drifted from pyproject.toml fails here
+      # rather than resolving to something nobody tested.
+      - name: install
+        run: uv sync --locked
+
+      - name: pyright
+        run: uv run pyright
+
+      - name: tests
+        run: uv run pytest --junitxml=report.xml
+
+      # The guard the comment at the top is about. One test is meant to skip:
+      # the inner half of the rule-deletion harness in `tests/test_audit.py`,
+      # which only runs inside the subprocess that deletes a rule. Anything
+      # beyond that means the database was unreachable and the suite quietly
+      # measured the pure-Python half of the system.
+      - name: the database tests must have run
+        if: always()
+        run: |
+          uv run python - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse("report.xml").getroot().find("testsuite")
+          assert suite is not None, "no testsuite in report.xml"
+          skipped, tests = int(suite.get("skipped", 0)), int(suite.get("tests", 0))
+          print(f"{tests} tests, {skipped} skipped")
+          if skipped > 1:
+              sys.exit(
+                  f"{skipped} tests skipped, expected 1.\n"
+                  "The database tests skip themselves when PostgreSQL is not reachable, "
+                  "so this many skips means the run never touched a database and the "
+                  "constraints, row locks and race tests did not execute."
+              )
+          PY
