@@ -105,6 +105,20 @@ uv run nivaranam run --once         # work the queue
 uv run nivaranam serve              # API, and the approval desk at /desk
 ```
 
+The desk is a React page, compiled into the Python package and served by the
+same process — one port, one thing to run. The compiled output is not in git,
+so build it once:
+
+```bash
+cd frontend && npm install && npm run build
+```
+
+Until it is built, `/desk` says so and explains this; the JSON API does not
+depend on it. There is a demo store too — `nivaranam storefront` books orders
+and raises complaints about them, so the queue is arrived at rather than seeded
+([storefront](reports/storefront.md)). What the desk looks like, and why it is
+laid out that way: [desk](reports/desk.md).
+
 No key is needed: `NIVARANAM_INVESTIGATOR=keyword_rules` decides without any
 model call, which is also how the baseline in the table above was measured. With
 a key, `single_pass` uses one call a ticket on a free tier.
@@ -135,12 +149,14 @@ nivaranam/
   adapters/   one implementation each, swappable (shop, gateway, model, reply)
   pipeline/   the six stages and the worker
   store/      PostgreSQL, migrations, audit, rebuild
-  web/        the API and the approval desk
+  web/        the API, and it serves the built desk
   mcp_door/   a read-only MCP server
+  storefront/ a pretend shop that books orders and complains about them
   bootstrap.py  the only place that composes a system
+frontend/     the desk: React, TypeScript, Vite; built into web/static/
 ```
 
-Which package may import which is itself a test. 1013 tests, pyright clean, exact
+Which package may import which is itself a test. 1045 tests, pyright clean, exact
 version pins; the suite runs on every push against a real PostgreSQL, and fails
 if more than one test skipped — because the database tests skip themselves when
 there is no database, and a green tick over tests that never ran is worse than a

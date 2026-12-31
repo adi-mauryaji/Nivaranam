@@ -13,6 +13,11 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "noEmit": true,
+    /* Imports are written with their real extensions -- `./format.ts`, not
+       `./format` -- so the same files run under `node --test`, which resolves
+       paths the way the web does rather than the way bundlers guess. Allowed
+       here because nothing is emitted from this config. */
+    "allowImportingTsExtensions": true,
 
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -26,5 +31,10 @@
     "moduleDetection": "force",
     "skipLibCheck": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  /* The tests run under `node --test`, which strips types rather than
+     checking them, and they import nothing but `node:` built-ins and
+     `format.ts`. Type-checking them would mean adding `@types/node` to the
+     dependency count for a file whose own failure mode is a failing test. */
+  "exclude": ["src/**/*.test.ts"]
 }

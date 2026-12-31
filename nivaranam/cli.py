@@ -32,7 +32,7 @@ from nivaranam.policy.types import PolicyLimits
 from nivaranam.store.seed import SETS, RefusedToSeed, TicketSet, seed
 from nivaranam.store.stores import MONEY_MODES, RefusedToRegister, register
 from nivaranam.storefront import RefusedToSimulate, run as run_storefront
-from nivaranam.web.api import create_app
+from nivaranam.web.api import STATIC, create_app
 
 ENV_DATABASE_URL = "NIVARANAM_DATABASE_URL"
 
@@ -641,6 +641,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
     The address comes from the profile, and `bootstrap` refuses `local-free`
     on anything but 127.0.0.1 -- this phase has no reviewer login and the
     approval page releases refunds.
+
+    Whether the desk is built is said here rather than discovered at `/desk`,
+    because this is the moment someone is about to open it. The API runs
+    either way; only the page needs the build.
     """
     import uvicorn
 
@@ -650,6 +654,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
         f"serving on http://{settings.bind}:{args.port} "
         f"(profile {settings.profile}, money_mode {settings.money_mode.value})"
     )
+    if (STATIC / "index.html").is_file():
+        print(f"desk            http://{settings.bind}:{args.port}/desk")
+    else:
+        print(
+            "desk            not built -- run `cd frontend && npm install && npm run build`"
+        )
     uvicorn.run(
         create_app(system),
         host=settings.bind,

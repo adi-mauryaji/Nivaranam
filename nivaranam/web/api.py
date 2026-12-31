@@ -18,6 +18,13 @@ is the design:
 The read path shows failures rather than hiding them: `degraded` lists every
 stage that failed with its error code, and `/explain` names the parts it
 could not find instead of leaving them out.
+
+The desk a reviewer uses is a compiled client, served from `static/` by this
+same process. There is no server-rendered page left: the routes at the bottom
+hand out one built file and the client reads the same JSON anyone else can.
+That is the point of the arrangement -- the desk has no private door into the
+queue, so anything it can do, `curl` can do, and a test of the API is a test
+of the desk's powers as well as its own.
 """
 
 from collections.abc import Iterator
@@ -25,11 +32,10 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeAlias
-from urllib.parse import parse_qsl, quote
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from nivaranam.store import artifacts
@@ -39,51 +45,56 @@ from nivaranam.store.db import DbConnection, connection
 from nivaranam.store.import_csv import SHAPES, RefusedToImport, import_text
 from nivaranam.store.tickets import Stage, StageStatus
 
-#: Where the desk's templates live. Beside this module, not configurable: a
-#: template path that could be pointed somewhere else is a way to turn
-#: autoescape off by accident.
-TEMPLATES = Path(__file__).parent / "templates"
-
-#: **Autoescape is on, and this is the line that matters.** The blueprint
-#: accepts jinja2 on the condition that the approval page escapes HTML
-#: (section 12's dependency table says so in as many words), because that page
-#: is where the customer's own words, the shop's own line descriptions and the
-#: model's summary are finally shown to a person. `select_autoescape` is given
-#: the extensions rather than `autoescape=True` so a future `.txt` template
-#: for a reply body is not escaped into nonsense.
+#: Where `npm run build` puts the desk. Beside this module, not configurable:
+#: a directory that could be pointed somewhere else is a way to serve a
+#: different build than the one that was reviewed.
 #:
-#: A form field is **urlencoded, read as a raw body**, not a FastAPI `Form()`:
-#: FastAPI requires `python-multipart` for any form parameter at all, and
-#: adding a dependency for one textarea is a capability-registry decision
-#: (ADR-003) rather than a convenience. Reading the body keeps every route in
-#: this file synchronous, which is the other reason.
-JINJA = Environment(
-    loader=FileSystemLoader(TEMPLATES),
-    autoescape=select_autoescape(["html", "xml"]),
-    undefined=__import__("jinja2").StrictUndefined,
-    trim_blocks=True,
-    lstrip_blocks=True,
-)
+#: It is **build output and git ignores it**, so a fresh clone serves
+#: `_NO_BUNDLE` below until someone runs the build. That is deliberate: a
+#: checked-in bundle is a second copy of the UI that nobody rebuilds.
+STATIC = Path(__file__).parent / "static"
 
-
-def rupees(paise: int | None) -> str:
-    """Paise as rupees, for a person to read. Display only.
-
-    Every amount in this system is whole paise in an integer, and this is the
-    only place one is divided. It returns a string for that reason: a float
-    rupee value that could travel back into a calculation is exactly the bug
-    the integer discipline exists to prevent.
-    """
-    if paise is None:
-        return ""
-    sign = "-" if paise < 0 else ""
-    whole, part = divmod(abs(int(paise)), 100)
-    return f"{sign}\u20b9{whole:,}.{part:02d}"
-
-
-def _form(body: bytes) -> dict[str, str]:
-    """An urlencoded form body as a plain mapping. Last value of a repeat wins."""
-    return dict(parse_qsl(body.decode("utf-8", errors="replace"), keep_blank_values=True))
+#: **Escaping is React's job now, and this is the line that replaces
+#: autoescape.** The blueprint accepted jinja2 on the condition that the
+#: approval page escapes HTML (section 12's dependency table says so in as
+#: many words), because that page is where the customer's own words, the
+#: shop's own line descriptions and the model's summary are finally shown to a
+#: person. React escapes every text child by construction; the only way out is
+#: `dangerouslySetInnerHTML`, so the condition is now "the desk's source
+#: contains no such call", which a test greps for. jinja2 is gone from
+#: `pyproject.toml` with it -- the move to a client cost a Node toolchain and
+#: returned a Python dependency.
+#:
+#: The one string this module still writes as HTML is the constant below. It
+#: interpolates nothing, so there is nothing in it to escape.
+_NO_BUNDLE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nivaranam desk</title>
+<style>
+ body { font: 16px/1.6 system-ui, sans-serif; margin: 0; padding: 3rem 1.5rem;
+        background: #f3f4f1; color: #10232b; }
+ main { max-width: 34rem; margin: 0 auto; }
+ h1 { font-size: 1.3rem; margin: 0 0 .75rem; }
+ code { background: #fff; padding: .15rem .4rem; border: 1px solid #e3e6e2; }
+ pre { background: #fff; border: 1px solid #e3e6e2; padding: .8rem 1rem;
+       overflow-x: auto; }
+ p { max-width: 60ch; }
+</style></head><body><main>
+<h1>The desk has not been built yet</h1>
+<p>The API is running. The page a reviewer uses is compiled from
+<code>frontend/</code>, and git does not carry the compiled output, so a fresh
+clone has to build it once:</p>
+<pre>cd frontend
+npm install
+npm run build</pre>
+<p>Then reload. Nothing else needs restarting &mdash; the files are read from
+disk as they are requested.</p>
+<p>The JSON API does not depend on any of this:
+<code>GET /approvals</code> serves the same queue, and
+<code>GET /health</code> still answers.</p>
+</main></body></html>
+"""
 
 
 class NewTicket(BaseModel):
@@ -105,6 +116,39 @@ class NewTicket(BaseModel):
     #: A repeated external id returns the first ticket rather than making a
     #: second one, so a webhook delivered twice cannot become two refunds.
     external_id: str | None = Field(default=None, max_length=200)
+
+
+class ReviewerAnswer(BaseModel):
+    """What a reviewer sends. Note again what is not here: an amount.
+
+    Strict on purpose, in both directions. `approved` has no default, so a
+    truncated or hand-written body is a 422 rather than an answer -- it used
+    to be read as a refusal, which is safe for the money but spends the one
+    answer `approval_one_per_decision` allows. And `extra="forbid"` means a
+    body carrying `amount_paise` is refused out loud instead of having the
+    field quietly ignored: the ignoring was correct, but silence about it
+    leaves a caller believing they set a figure.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    approved: bool
+    reviewer: str = Field(default="unnamed", max_length=200)
+    note: str = Field(default="", max_length=2_000)
+
+
+class PastedCsv(BaseModel):
+    """One CSV table, pasted into the desk rather than uploaded.
+
+    Paste, not upload. FastAPI needs `python-multipart` for any form field,
+    including a plain file input, and that is a capability-registry decision
+    (ADR-003) rather than something to add for one textarea. `nivaranam import
+    FILE.csv` is the path for a real export; this is for the quick case.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    csv: str = Field(min_length=1, max_length=2_000_000)
 
 
 class TicketCreated(BaseModel):
@@ -148,10 +192,13 @@ def _record_answer(
 ) -> bool:
     """Record a reviewer's answer and wake the stage waiting on it.
 
-    Shared by the JSON route and the desk page on purpose. Two code paths to a
-    money-adjacent row is one path too many: the second would be the one that
-    forgot to wake the stage, or forgot that `approval_one_per_decision` can
-    refuse. False means the decision already had an answer.
+    Its own function rather than inlined into the route, because what it does
+    is the money-adjacent part and the route is the part that can change. Two
+    code paths to a row like this is one path too many: the second would be
+    the one that forgot to wake the stage, or forgot that
+    `approval_one_per_decision` can refuse. The desk used to be the second
+    caller and now goes through `POST /approvals/{id}` like anything else.
+    False means the decision already had an answer.
     """
     tenant = system.settings.tenant_id
     recorded = artifacts.save_approval(
@@ -243,35 +290,6 @@ def _waiting_detail(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
             }
         )
     return cases
-
-
-def _waiting_cases(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
-    """`_waiting_detail` with the money written the way a page shows it.
-
-    The only thing this layer adds is formatting, and it adds it on top rather
-    than inside, so the figures the API serves and the figures a reviewer sees
-    come from the same arithmetic.
-    """
-    return [
-        {
-            **case,
-            "captured_rupees": rupees(case["captured_paise"]),
-            "external_refunded_rupees": (
-                rupees(case["external_refunded_paise"])
-                if case["external_refunded_paise"]
-                else ""
-            ),
-            "proposed_rupees": (
-                rupees(case["proposed_amount_paise"])
-                if case["proposed_amount_paise"]
-                else ""
-            ),
-            "lines": [
-                {**line, "rupees": rupees(line["amount_paise"])} for line in case["lines"]
-            ],
-        }
-        for case in _waiting_detail(conn, system)
-    ]
 
 
 def create_app(system: Any) -> FastAPI:
@@ -438,7 +456,7 @@ def create_app(system: Any) -> FastAPI:
     @app.post("/approvals/{decision_id}")
     def answer_approval(
         decision_id: int,
-        payload: Annotated[dict[str, Any], Body()],
+        payload: Annotated[ReviewerAnswer, Body()],
         conn: Db,
         system: Sys,
     ) -> dict[str, Any]:
@@ -449,12 +467,14 @@ def create_app(system: Any) -> FastAPI:
         hard rule or a changed record voids the approval -- which is why this
         route can afford to be this small.
         """
-        approved = bool(payload.get("approved"))
-        reviewer = str(payload.get("reviewer") or "unnamed")
-        note = str(payload.get("note") or "")
-
+        reviewer = payload.reviewer.strip() or "unnamed"
         recorded = _record_answer(
-            conn, system, decision_id, approved=approved, reviewer=reviewer, note=note
+            conn,
+            system,
+            decision_id,
+            approved=payload.approved,
+            reviewer=reviewer,
+            note=payload.note.strip(),
         )
 
         if not recorded:
@@ -463,25 +483,102 @@ def create_app(system: Any) -> FastAPI:
             # money moves.
             raise HTTPException(status_code=409, detail="this decision already has an answer")
 
-        return {"decision_id": decision_id, "approved": approved, "reviewer": reviewer}
+        return {"decision_id": decision_id, "approved": payload.approved, "reviewer": reviewer}
 
-    # --- the desk ---------------------------------------------------------
+    # --- what the desk needs to draw itself -------------------------------
+    #
+    # The desk is a compiled client now, so everything it shows has to arrive
+    # as JSON. These three add no power: two are read-only, and the third does
+    # exactly what `nivaranam import` already does from the command line.
+
+    @app.get("/limits")
+    def limits(system: Sys) -> dict[str, Any]:
+        """The numbers the policy runs on, and which profile is running.
+
+        A desk that says "decides inside limits it cannot raise" without
+        naming one is a slogan. These come from the `policy_version` row the
+        system was built with, not from Python defaults, so what a reviewer
+        reads here is what the rules actually used.
+        """
+        return {
+            "profile": system.settings.profile,
+            "money_mode": system.settings.money_mode.value,
+            "investigator": system.settings.investigator,
+            "pipeline": queue.PIPELINE_VERSION,
+            "policy": asdict(system.limits),
+        }
+
+    @app.get("/imports")
+    def import_shapes() -> dict[str, Any]:
+        """The five CSV layouts, so the page can list them rather than hardcode them.
+
+        A header matching none of them is refused rather than guessed at, and
+        a seller who is shown the five in the browser does not have to read
+        the source to find out which five.
+        """
+        return {
+            "shapes": [
+                {
+                    "name": shape.name,
+                    "table": shape.table,
+                    "required": list(shape.required),
+                    "optional": list(shape.optional),
+                }
+                for shape in SHAPES
+            ]
+        }
+
+    @app.post("/imports")
+    def import_csv(payload: Annotated[PastedCsv, Body()], conn: Db, system: Sys) -> dict[str, Any]:
+        """Import one pasted CSV table. Everything or nothing.
+
+        A refusal is a 422 carrying the reason, and the page keeps the pasted
+        text itself -- a seller who has to re-type their paste will paste it
+        somewhere else. The rollback is what makes "everything or nothing"
+        true: a bad row anywhere leaves the store exactly as it was.
+        """
+        try:
+            report = import_text(conn, system.settings.tenant_id, payload.csv)
+        except RefusedToImport as exc:
+            conn.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        conn.commit()
+        return {
+            "files": [
+                {"shape": shape, "written": written, "skipped": skipped}
+                for _, shape, written, skipped in report.files
+            ],
+            "unknown_orders": report.unknown_orders,
+        }
+
+    # --- serving the desk -------------------------------------------------
     #
     # Build step 8's done-condition: a person can clear the human queue in a
-    # browser. These are the only HTML routes in the project, and they add no
-    # power -- every one of them goes through a function the JSON API already
-    # used. A page that could do something `POST /approvals/{id}` cannot would
-    # be a second way to touch an approval, and the second way is always the
-    # one that forgets something.
+    # browser. The page that does it is compiled from `frontend/` and served
+    # from this same process, so a seller still runs one thing. What it cannot
+    # do is anything `POST /approvals/{id}` cannot: there is no route below
+    # that touches an approval, which is the property the two HTML form routes
+    # used to threaten -- a second way to record an answer is always the one
+    # that forgets something.
 
-    def _page(name: str, **context: Any) -> HTMLResponse:
-        return HTMLResponse(
-            JINJA.get_template(name).render(
-                profile=resolved.settings.profile,
-                money_mode=resolved.settings.money_mode.value,
-                **context,
-            )
-        )
+    if (STATIC / "assets").is_dir():
+        # Mounted rather than routed one file at a time: Vite fingerprints
+        # every asset, so their names are not knowable here. Guarded because
+        # `StaticFiles` refuses to be constructed on a missing directory, and
+        # a fresh clone has no build -- the API must still come up.
+        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+
+    def _bundle() -> Response:
+        """The built page, or an explanation of how to build it.
+
+        Not a 404 and not a traceback. Someone who has just cloned this and
+        run `nivaranam serve` has done nothing wrong, and "the desk has not
+        been built yet" is a sentence they can act on.
+        """
+        index = STATIC / "index.html"
+        if not index.is_file():
+            return HTMLResponse(_NO_BUNDLE, status_code=503)
+        return FileResponse(index, media_type="text/html")
 
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
@@ -494,111 +591,32 @@ def create_app(system: Any) -> FastAPI:
         """
         return RedirectResponse("/desk", status_code=307)
 
-    @app.get("/desk", response_class=HTMLResponse, include_in_schema=False)
-    def desk(
-        conn: Db,
-        system: Sys,
-        reviewer: str = "",
-        answered: int | None = None,
-        approved: int = 0,
-        problem: str = "",
-    ) -> HTMLResponse:
-        """The queue. Order facts first, the model's summary last and labelled.
+    @app.get("/desk", include_in_schema=False)
+    def desk() -> Response:
+        return _bundle()
 
-        The query parameters carry the result of the last answer, because this
-        is a POST-redirect-GET: a reviewer who refreshes after approving must
-        not be asked to approve again, and `approval_one_per_decision` would
-        refuse the second anyway -- but being told "already answered" for your
-        own refresh reads as a bug.
+    @app.get("/desk/{path:path}", include_in_schema=False)
+    def desk_view(path: str) -> Response:
+        """Every desk address serves the same page; the client picks the view.
+
+        `/desk/import` is a view inside the bundle, not a document on disk, so
+        a reviewer who reloads there or bookmarks it has to land on something.
+        `path` is read and discarded on purpose -- it is never joined to a
+        filesystem path, which is how a catch-all like this becomes a way to
+        read files outside `static/`.
         """
-        return _page(
-            "desk.html",
-            cases=_waiting_cases(conn, system),
-            reviewer=reviewer,
-            problem=problem,
-            answered=(
-                None
-                if answered is None
-                else {
-                    "decision_id": answered,
-                    "approved": bool(approved),
-                    "reviewer": reviewer or "unnamed",
-                }
-            ),
-        )
+        return _bundle()
 
-    # **Declared before `/desk/{decision_id}`, and that order is load-bearing.**
-    # FastAPI matches in declaration order, so with the parameterised route
-    # first a POST to /desk/import arrives as decision_id="import" and is
-    # rejected as an unparseable integer.
-    @app.get("/desk/import", response_class=HTMLResponse, include_in_schema=False)
-    def import_page(problem: str = "", wrote: str = "") -> HTMLResponse:
-        return _page("import.html", shapes=SHAPES, report=None, problem=problem, pasted="")
-
-    @app.post("/desk/import", response_class=HTMLResponse, include_in_schema=False)
-    def import_pasted(
-        form: Annotated[bytes, Body(media_type="application/x-www-form-urlencoded")],
-        conn: Db,
-        system: Sys,
-    ) -> HTMLResponse:
-        """Import pasted CSV, or show why it was refused, with the text kept.
-
-        Not a redirect, unlike the approval answer: a refusal has to come back
-        with what was pasted still in the box, and a seller who refreshes an
-        import is re-importing rows that are idempotent anyway.
-        """
-        pasted = _form(form).get("csv", "")
-        try:
-            report = import_text(conn, system.settings.tenant_id, pasted)
-        except RefusedToImport as exc:
-            conn.rollback()
-            return _page(
-                "import.html", shapes=SHAPES, report=None, problem=str(exc), pasted=pasted
-            )
-        conn.commit()
-        return _page("import.html", shapes=SHAPES, report=report, problem="", pasted="")
-
-    @app.post("/desk/{decision_id}", include_in_schema=False)
-    def answer_on_the_desk(
-        decision_id: int,
-        form: Annotated[bytes, Body(media_type="application/x-www-form-urlencoded")],
-        conn: Db,
-        system: Sys,
-    ) -> RedirectResponse:
-        """Approve or refuse from the page, then redirect back to it.
-
-        The two buttons share a name, so which one was pressed arrives as a
-        value. Anything that is not exactly `approve` is treated as a refusal:
-        a malformed answer must never be read as permission.
-        """
-        fields = _form(form)
-        answer = fields.get("answer", "")
-        if answer not in ("approve", "refuse"):
-            return RedirectResponse(
-                "/desk?problem=" + quote("that answer was neither approve nor refuse"),
-                status_code=303,
-            )
-
-        reviewer = (fields.get("reviewer") or "").strip() or "unnamed"
-        recorded = _record_answer(
-            conn,
-            system,
-            decision_id,
-            approved=answer == "approve",
-            reviewer=reviewer,
-            note=(fields.get("note") or "").strip(),
-        )
-
-        if not recorded:
-            return RedirectResponse(
-                "/desk?problem=" + quote(f"decision {decision_id} already had an answer"),
-                status_code=303,
-            )
-        return RedirectResponse(
-            f"/desk?answered={decision_id}&approved={int(answer == 'approve')}"
-            f"&reviewer={quote(reviewer)}",
-            status_code=303,
-        )
+    # Both names, one file. `index.html` links the first; browsers ask for the
+    # second unprompted whether anything links it or not, and an error in the
+    # log on every page load trains a reader to ignore the log.
+    @app.get("/favicon.svg", include_in_schema=False)
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon() -> Response:
+        icon = STATIC / "favicon.svg"
+        if icon.is_file():
+            return FileResponse(icon, media_type="image/svg+xml")
+        return Response(status_code=204)
 
     @app.get("/health")
     def health(system: Sys) -> dict[str, Any]:

@@ -42,17 +42,23 @@ ALLOWED: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     # home-made machinery.
     "adapters": (
         frozenset({"ports"}),
-        frozenset({"psycopg", "httpx", "jinja2", "pydantic"}),
+        frozenset({"psycopg", "httpx", "pydantic"}),
     ),
     # The blueprint's table gives `web/` no third-party column at all, which
     # cannot be right for a package whose job is FastAPI routes. Extended
     # here, and recorded as an ADR rather than left as a silent widening:
-    # fastapi for the routes, jinja2 for the approval page in step 8, and
-    # pydantic because a request model is a FastAPI idiom and fastapi brings
-    # pydantic anyway -- the blueprint's own dependency table says so.
+    # fastapi for the routes, and pydantic because a request model is a
+    # FastAPI idiom and fastapi brings pydantic anyway -- the blueprint's own
+    # dependency table says so.
+    #
+    # jinja2 was here for the server-rendered approval page and is now gone
+    # from the project entirely (ADR-080). The page is compiled from
+    # `frontend/` and served as a file, so the condition the blueprint put on
+    # jinja2 -- that the approval page escapes HTML -- is met by React instead
+    # and checked the same way, by a test.
     "web": (
         frozenset({"pipeline", "store", "ports"}),
-        frozenset({"fastapi", "jinja2", "pydantic"}),
+        frozenset({"fastapi", "pydantic"}),
     ),
     # Phase 4's read-only door (blueprint ADR-6). Narrower than `web/` on
     # purpose: it answers about work that already happened, so it needs

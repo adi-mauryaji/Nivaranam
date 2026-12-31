@@ -63,6 +63,19 @@ profiles.local.toml
 # command anyone can re-run against their own database with the seed the
 # report prints, which is cheaper to check than a JSON dump of one sitting.
 !/reports/storefront.md
+# The desk: what it looks like and why, with four screenshots. Three steps,
+# and all three are needed: un-ignore the directory, because git will not
+# descend into an excluded one to find a negated pattern inside it; re-ignore
+# what is in it; then name the four images. Allowlisting the directory alone
+# would leave it open, and an open screenshot directory is how a picture of
+# somebody's real data gets committed.
+!/reports/desk.md
+!/reports/desk/
+/reports/desk/*
+!/reports/desk/case.png
+!/reports/desk/dark.png
+!/reports/desk/narrow.png
+!/reports/desk/import.png
 
 # M13's harness, and the measurement when it exists. The queue it measures is
 # the 30 development tickets, so there is nothing here from anybody's store.

@@ -231,15 +231,19 @@ def test_the_queue_is_exactly_what_the_desk_is_holding(door, client, system) -> 
 
 @pytest.mark.db
 def test_an_answered_case_leaves_the_queue(door, client, system) -> None:
-    """Reading the door cannot change the queue; answering on the desk does."""
+    """Reading the door cannot change the queue; answering on the desk does.
+
+    Through `POST /approvals/{id}`, because since ADR-080 that is the only way
+    an answer reaches a row -- the desk is a client of it like anything else,
+    and this door has no write tool at all.
+    """
     a_ticket_waiting_for_a_person(client, system)
     decision_id = call(door, "list_approvals").structured_content["cases"][0]["decision_id"]
 
     answered = client.post(
-        f"/desk/{decision_id}",
-        data={"answer": "refuse", "reviewer": "adi", "note": ""},
-        follow_redirects=False,
+        f"/approvals/{decision_id}",
+        json={"approved": False, "reviewer": "adi", "note": ""},
     )
-    assert answered.status_code in (200, 303)
+    assert answered.status_code == 200, answered.text
 
     assert call(door, "list_approvals").structured_content["waiting"] == 0

@@ -10,6 +10,11 @@
 #
 # **Actions are pinned by commit**, the way `uv.lock` pins Python packages: a
 # tag can be moved to point at different code, a commit cannot.
+#
+# The desk is built here too. It is not committed, and `tests/test_desk.py`
+# reads its source rather than its output -- so what this proves is the other
+# half: that the source the tests read still compiles. `npm ci` installs from
+# the lock file, the same discipline as `uv sync --locked`.
 
 name: tests
 
@@ -73,8 +78,30 @@ jobs:
       - name: install
         run: uv sync --locked
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: install the desk
+        run: npm ci
+        working-directory: frontend
+
       - name: pyright
         run: uv run pyright
+
+      # `npm run build` type-checks with `tsc --noEmit` before Vite touches
+      # anything, so this is the desk's pyright and its build in one step.
+      - name: the desk type-checks and compiles
+        run: npm run build
+        working-directory: frontend
+
+      # Node's own runner, no test framework. The desk's one piece of
+      # arithmetic -- paise to rupees -- is checked here.
+      - name: the desk's arithmetic
+        run: npm test
+        working-directory: frontend
 
       - name: tests
         run: uv run pytest --junitxml=report.xml

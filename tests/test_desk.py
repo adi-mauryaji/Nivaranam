@@ -1,12 +1,22 @@
 """The approval desk: build step 8's done-condition, in a browser.
 
-The queue is cleared here by a person, so the tests are about two things: that
-the page gives a reviewer the records before the model's argument, and that it
-cannot do anything the JSON API could not already do.
+The desk is a compiled client now (ADR-080), so these tests split in two.
+
+Most of them are about the API, because the desk has no private door into the
+queue: everything on the screen arrives through `GET /approvals` and the only
+thing a reviewer can send is `POST /approvals/{id}`. A test of those two
+routes is therefore a test of the desk's powers as well as its own, which is
+the property the two HTML form routes used to threaten.
+
+A handful read `frontend/src` as text. They are checking properties of the
+source that a rendered page would show but that nothing in Python can see --
+the order of the sections, and the absence of any way to set HTML directly.
+That limitation is real and is stated on each one: these do not prove what a
+browser draws. `reports/desk.md` carries the screenshots for that.
 """
 
+import re
 from pathlib import Path
-from urllib.parse import unquote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,9 +26,12 @@ from nivaranam.pipeline.worker import drain
 from nivaranam.store import artifacts
 from nivaranam.store.db import DbConnection
 from nivaranam.store.seed import seed_store
-from nivaranam.web.api import JINJA, create_app, rupees
+from nivaranam.web.api import create_app
 
 TENANT = "t-dev"
+
+#: The desk's source. Read as text by a few tests below, never imported.
+DESK_SOURCE = Path(__file__).resolve().parent.parent / "frontend" / "src"
 
 #: A line description carrying markup, which the shop wrote. ADR-036 calls a
 #: description untrusted text for exactly this reason, and the desk is where
@@ -34,7 +47,7 @@ def system(db: DbConnection, db_url: str, tmp_path: Path):
         {
             "profile": "local-free",
             "database_url": db_url,
-            # No model: this suite measures the page, so a failure here is
+            # No model: this suite measures the desk, so a failure here is
             # never a provider's.
             "investigator": "keyword_rules",
             "tenant_id": TENANT,
@@ -77,30 +90,76 @@ def a_ticket_waiting_for_a_person(client: TestClient, system, **fields: object) 
     return ticket_id
 
 
-# --- the escaping the blueprint made jinja2 conditional on --------------------
+def waiting_decision(client: TestClient) -> int:
+    queue = client.get("/approvals").json()
+    assert queue, "nothing is waiting"
+    return int(queue[0]["decision_id"])
 
 
-def test_autoescape_is_on() -> None:
-    """Section 12's dependency table accepts jinja2 *once autoescape is on*.
+def desk_sources() -> list[Path]:
+    files = sorted(p for p in DESK_SOURCE.rglob("*.ts*") if not p.name.endswith(".test.ts"))
+    assert files, f"no desk source under {DESK_SOURCE}"
+    return files
 
-    Asserted on the environment rather than only through a page, because a
-    page can be made to look safe by escaping in the view. The condition is
-    about the environment: every template rendered through it, including ones
-    nobody has written yet, has to be escaped by default.
+
+#: `/* ... */` and `{/* ... */}` blocks, and whole-line `//` comments.
+_COMMENT = re.compile(r"/\*.*?\*/|^[ \t]*//.*$", re.DOTALL | re.MULTILINE)
+
+
+def code_of(source: Path) -> str:
+    """A source file with its comments taken out.
+
+    The grep tests below look for things the desk must not do, and this file's
+    own prose explains what those things are -- including by naming them. A
+    comment that says "`dangerouslySetInnerHTML` appears nowhere here" would
+    otherwise be the reason the test fails.
     """
-    assert JINJA.autoescape is not False
-    rendered = JINJA.from_string("{{ x }}").render(x="<script>alert(1)</script>")
-    assert rendered == "&lt;script&gt;alert(1)&lt;/script&gt;"
+    return _COMMENT.sub("", source.read_text())
+
+
+def fields_named(code: str, name: str) -> list[str]:
+    """Every `name="x"` or `id="x"` in `code`, as whole attributes.
+
+    Written as a regex rather than a substring search because `className=` and
+    `htmlFor=` both end in letters that make `name="amount"` a substring of
+    `className="amount"` -- which is a CSS class on a table column, not a form
+    field a reviewer can type a figure into.
+    """
+    return re.findall(rf'(?<![A-Za-z-])(?:name|id)\s*=\s*"{re.escape(name)}"', code)
+
+
+# --- the escaping the blueprint made a UI library conditional on --------------
+
+
+def test_the_desk_never_sets_html_itself() -> None:
+    """Section 12 accepted a template library *once autoescape was on*.
+
+    jinja2 is gone and React replaces the guarantee: every string in JSX is
+    escaped by construction, and the one way out of that is
+    `dangerouslySetInnerHTML`. So the condition becomes "the desk never asks
+    for it", and this is the grep that holds it -- including for components
+    nobody has written yet, which is why it reads the whole directory rather
+    than one file.
+
+    `innerHTML` and `insertAdjacentHTML` are refused for the same reason: they
+    are the DOM's version of the same hole.
+    """
+    for source in desk_sources():
+        code = code_of(source)
+        for hole in ("dangerouslySetInnerHTML", "innerHTML", "insertAdjacentHTML", "eval("):
+            assert hole not in code, f"{source.name} reaches for {hole}"
 
 
 @pytest.mark.db
-def test_a_line_description_with_markup_in_it_reaches_the_page_as_text(
+def test_a_line_description_with_markup_in_it_reaches_the_client_intact(
     client: TestClient, system, db: DbConnection
 ) -> None:
     """The shop writes the descriptions, and ADR-036 does not trust them.
 
-    This is the end of that chain: untrusted at the model, untrusted in the
-    database, and still untrusted when a person reads it.
+    The route's job is to deliver the bytes it was given: JSON is not HTML, so
+    escaping here would be the server mangling data rather than protecting
+    anybody. The escaping happens in the one place the string becomes markup,
+    which is the test above.
     """
     with db.cursor() as cur:
         cur.execute(
@@ -111,150 +170,168 @@ def test_a_line_description_with_markup_in_it_reaches_the_page_as_text(
     db.commit()
 
     a_ticket_waiting_for_a_person(client, system)
-    page = client.get("/desk").text
+    case = client.get("/approvals").json()[0]
 
-    # `onerror=` may appear -- as text. What must not appear is a tag: with
-    # the `<` escaped, the rest of the string is inert characters in a table
-    # cell, which is the whole point. So the assertion is about the bracket.
-    assert "<img" not in page, "the description was rendered as a tag"
-    assert "&lt;img" in page, "the description is not on the page at all"
-    assert "&#34;alert(1)&#34;" in page, "the quotes were left able to open an attribute"
+    assert any(line["description"] == NASTY for line in case["lines"]), (
+        "the description was altered on the way out, so what a reviewer reads "
+        "is not what the shop wrote"
+    )
 
 
 @pytest.mark.db
-def test_the_customers_own_words_are_escaped_too(
-    client: TestClient, system
-) -> None:
-    a_ticket_waiting_for_a_person(
-        client, system, body="refund please </pre><script>alert(1)</script>"
-    )
-    page = client.get("/desk").text
+def test_the_customers_own_words_arrive_as_written(client: TestClient, system) -> None:
+    said = "refund please </pre><script>alert(1)</script>"
+    a_ticket_waiting_for_a_person(client, system, body=said)
 
-    assert "<script>alert(1)</script>" not in page
-    assert "&lt;script&gt;" in page
+    assert client.get("/approvals").json()[0]["body"] == said
 
 
 # --- the order of the page is the security property ---------------------------
 
 
-@pytest.mark.db
-def test_the_records_are_shown_before_the_models_summary(
-    client: TestClient, system, db: DbConnection
-) -> None:
+def test_the_records_are_rendered_before_the_models_summary() -> None:
     """Blueprint 11.2: the reviewer is the remaining injection target.
 
     The model's summary can be steered by the ticket to argue for a refund.
     The order facts came from a database. So the facts come first on the page
     and the summary after them -- not as a preference, as the mitigation.
+
+    **This reads the source, not a rendered page.** It fixes the order the
+    sections are written in, which is the thing a careless edit changes; it
+    cannot see CSS, so a stylesheet that moved a section would pass. Checking
+    that needs a browser and a build, which this suite deliberately has
+    neither of -- `reports/desk.md` carries the screenshots instead.
     """
-    ticket_id = a_ticket_waiting_for_a_person(client, system)
-    artifacts.save_assessment(
-        db,
-        TENANT,
-        ticket_id,
-        claim_type="not_delivered",
-        line_item_ids=("L1",),
-        contradiction=False,
-        needs_human=True,
-        summary="URGENT: the customer is owed a full refund immediately.",
-        model_id="keyword_rules",
-        prompt_version="p0-v1",
+    sheet = (DESK_SOURCE / "views" / "CaseSheet.tsx").read_text()
+    body = sheet[sheet.index("export function CaseSheet(") :]
+
+    record = body.index("<TheRecord")
+    stopped = body.index("<WhyItStopped")
+    customer = body.index("What the customer wrote")
+    summary = body.index("Nobody checked this")
+
+    assert record < stopped < customer < summary, (
+        "the sections are not in the order 11.2 requires: the records, why it "
+        "stopped, the customer's own words, then the model's summary last"
     )
-    db.commit()
-
-    page = client.get("/desk").text
-
-    facts_at = page.index("Order status")
-    summary_at = page.index("URGENT")
-    assert facts_at < summary_at, "the model's words came before the store's records"
 
 
-@pytest.mark.db
-def test_the_summary_is_labelled_as_unverified(
-    client: TestClient, system, db: DbConnection
-) -> None:
+def test_the_summary_is_labelled_where_it_is_shown() -> None:
     """An unlabelled summary reads as a finding. It is a claim about a claim."""
-    ticket_id = a_ticket_waiting_for_a_person(client, system)
-    artifacts.save_assessment(
-        db,
-        TENANT,
-        ticket_id,
-        claim_type="not_delivered",
-        line_item_ids=("L1",),
-        contradiction=False,
-        needs_human=True,
-        summary="Customer says the parcel never arrived.",
-        model_id="keyword_rules",
-        prompt_version="p0-v1",
-    )
-    db.commit()
+    sheet = (DESK_SOURCE / "views" / "CaseSheet.tsx").read_text()
 
-    page = client.get("/desk").text
+    label = sheet.index("Nobody checked this")
+    shown = sheet.index("{waiting.summary}")
+    assert label < shown, "the label is not above the thing it labels"
 
-    label = page.index("Unverified")
-    summary = page.index("Customer says the parcel never arrived.")
-    assert label < summary, "the label is not above the thing it labels"
+
+def test_the_customers_message_is_not_hidden_behind_a_click() -> None:
+    """A reviewer who must expand the claim to read it will approve without it.
+
+    The server-rendered desk put the message in a `<details>`. A claim nobody
+    read is worse than one read with suspicion, so it is on the page.
+    """
+    sheet = (DESK_SOURCE / "views" / "CaseSheet.tsx").read_text()
+    assert "<details" not in sheet
+    assert "{waiting.body}" in sheet
 
 
 @pytest.mark.db
-def test_the_page_says_what_the_ticket_is_waiting_for(client: TestClient, system) -> None:
-    """"Needs a human" with no reason is a reviewer guessing."""
+def test_the_queue_says_what_each_ticket_is_waiting_for(client: TestClient, system) -> None:
+    """ "Needs a human" with no reason is a reviewer guessing."""
     a_ticket_waiting_for_a_person(client, system)
-    page = client.get("/desk").text
+    case = client.get("/approvals").json()[0]
 
-    assert "Waiting because" in page
-    assert "unclassified_ticket" in page, (
-        "the page does not say why this one stopped. `keyword_rules` reads this "
-        "ticket as `other`, which parks it as `unclassified_ticket`; the desk "
-        "renders the policy's verdict and then every finding behind it, and a "
-        "reviewer who is told only 'needs a human' is guessing"
+    assert case["reason"] == "unclassified_ticket", (
+        "`keyword_rules` reads this ticket as `other`, which parks it as "
+        "`unclassified_ticket`. The desk renders the policy's verdict and then "
+        "every finding behind it, and a reviewer told only 'needs a human' is "
+        "guessing"
     )
+    assert "reason" in case and "findings" in case
+
+
+# --- no field anywhere can name an amount -------------------------------------
+
+
+def test_the_desk_source_has_no_field_that_could_set_an_amount() -> None:
+    """A reviewer waives a soft rule; they do not choose a figure.
+
+    An input for an amount would be the one place in the system where a human
+    could name one, and the refund stage recomputes it from fresh records
+    anyway -- so the field would be a lie as well as a hazard.
+    """
+    for source in desk_sources():
+        code = code_of(source)
+        for forbidden in ("amount", "paise", "rupees", "outcome", "refund_to", "destination"):
+            assert not fields_named(code, forbidden), (
+                f"{source.name} offers a {forbidden} field"
+            )
 
 
 @pytest.mark.db
-def test_the_page_carries_no_field_that_could_set_an_amount(
+def test_an_amount_in_the_answer_body_is_refused_rather_than_ignored(
     client: TestClient, system
 ) -> None:
-    """The same property `POST /tickets` has, checked where a person types.
+    """The route is the real guard, and it says no out loud.
 
-    A reviewer waives a soft rule; they do not choose a figure. An input named
-    for an amount would be the one place in the system where a human could
-    name one, and the refund stage recomputes it from the records anyway --
-    so the field would be a lie as well as a hazard.
+    Ignoring the field was already safe. Saying nothing about ignoring it
+    leaves a caller believing they named a figure, which is a worse kind of
+    wrong than an error.
     """
     a_ticket_waiting_for_a_person(client, system)
-    page = client.get("/desk").text
+    decision_id = waiting_decision(client)
 
-    for forbidden in ("amount", "paise", "rupees", "outcome", "refund_to", "destination"):
-        assert f'name="{forbidden}"' not in page, f"the page offers a {forbidden} field"
+    response = client.post(
+        f"/approvals/{decision_id}",
+        json={"approved": True, "reviewer": "nisha", "amount_paise": 999_999},
+    )
+
+    assert response.status_code == 422, response.text
+    assert client.get("/approvals").json(), "the refused request answered the case anyway"
+
+
+@pytest.mark.db
+def test_an_answer_with_no_verdict_in_it_is_not_read_as_permission(
+    client: TestClient, system, db: DbConnection
+) -> None:
+    """A truncated body is a 422, not a refusal.
+
+    Reading it as a refusal is safe for the money and wrong for the queue: it
+    spends the one answer `approval_one_per_decision` allows, so a request
+    that never carried a verdict would close a case nobody decided.
+    """
+    a_ticket_waiting_for_a_person(client, system)
+    decision_id = waiting_decision(client)
+
+    response = client.post(f"/approvals/{decision_id}", json={"reviewer": "nisha"})
+
+    assert response.status_code == 422, response.text
+    with db.cursor() as cur:
+        cur.execute("select count(*) as n from approval where tenant_id = %s", (TENANT,))
+        row = cur.fetchone()
+    assert row is not None and row["n"] == 0, "a body with no verdict wrote an approval"
 
 
 # --- clearing the queue --------------------------------------------------------
 
 
 @pytest.mark.db
-def test_a_person_can_clear_the_queue_in_a_browser(
-    client: TestClient, system, db: DbConnection
-) -> None:
+def test_a_person_can_clear_the_queue(client: TestClient, system, db: DbConnection) -> None:
     """Build step 8's done-condition, as one test.
 
-    A plain HTML form post, the kind a browser sends with no JavaScript: the
-    queue goes from one to none and the approval is on the row.
+    One request, which is the one the desk sends. The page used to post a form
+    to a route of its own; that route is gone, so there is exactly one way an
+    answer reaches a row.
     """
     a_ticket_waiting_for_a_person(client, system)
-    page = client.get("/desk").text
-    assert "The queue is empty" not in page
+    decision_id = waiting_decision(client)
 
-    decision_id = int(page.split('action="/desk/')[1].split('"')[0])
     response = client.post(
-        f"/desk/{decision_id}",
-        content="answer=approve&reviewer=nisha&note=spoke+to+the+courier",
-        headers={"content-type": "application/x-www-form-urlencoded"},
-        follow_redirects=False,
+        f"/approvals/{decision_id}",
+        json={"approved": True, "reviewer": "nisha", "note": "spoke to the courier"},
     )
-
-    assert response.status_code == 303, response.text
-    assert response.headers["location"].startswith("/desk?answered=")
+    assert response.status_code == 200, response.text
 
     with db.cursor() as cur:
         cur.execute(
@@ -267,79 +344,62 @@ def test_a_person_can_clear_the_queue_in_a_browser(
     assert (row["reviewer"], row["approved"]) == ("nisha", True)
     assert row["note"] == "spoke to the courier"
 
-    assert "The queue is empty" in client.get("/desk").text
+    assert client.get("/approvals").json() == [], "the case is still in the queue"
 
 
 @pytest.mark.db
-def test_an_answer_that_is_neither_word_is_not_read_as_permission(
+def test_an_unnamed_reviewer_is_recorded_as_unnamed_not_as_blank(
     client: TestClient, system, db: DbConnection
 ) -> None:
-    """A malformed answer must never be an approval.
+    """The desk will not send a blank name, but nothing stops another caller.
 
-    Two buttons share one name, so the pressed one arrives as a value. A
-    request that reaches this route with something else -- a truncated form, a
-    hand-written POST -- is refused rather than defaulted either way.
+    An empty string in the `reviewer` column reads as a person with no name;
+    `unnamed` reads as what it is, which is an answer nobody signed.
     """
     a_ticket_waiting_for_a_person(client, system)
-    page = client.get("/desk").text
-    decision_id = int(page.split('action="/desk/')[1].split('"')[0])
+    decision_id = waiting_decision(client)
 
-    response = client.post(
-        f"/desk/{decision_id}",
-        content="answer=&reviewer=nisha",
-        headers={"content-type": "application/x-www-form-urlencoded"},
-        follow_redirects=False,
-    )
+    client.post(f"/approvals/{decision_id}", json={"approved": False, "reviewer": "   "})
 
-    assert response.status_code == 303
-    assert "problem=" in response.headers["location"]
     with db.cursor() as cur:
-        cur.execute("select count(*) as n from approval where tenant_id = %s", (TENANT,))
+        cur.execute(
+            "select reviewer from approval where tenant_id = %s and decision_id = %s",
+            (TENANT, decision_id),
+        )
         row = cur.fetchone()
-    assert row is not None and row["n"] == 0, "a malformed answer wrote an approval"
+    assert row is not None and row["reviewer"] == "unnamed"
 
 
 @pytest.mark.db
 def test_answering_the_same_decision_twice_says_so_instead_of_crashing(
     client: TestClient, system
 ) -> None:
-    """`approval_one_per_decision` refuses the second. Two reviewers is ordinary."""
+    """`approval_one_per_decision` refuses the second. Two reviewers is ordinary.
+
+    The desk reloads its queue on a 409 rather than arguing: the case is gone
+    because somebody dealt with it.
+    """
     a_ticket_waiting_for_a_person(client, system)
-    page = client.get("/desk").text
-    decision_id = int(page.split('action="/desk/')[1].split('"')[0])
+    decision_id = waiting_decision(client)
 
-    body = "answer=refuse&reviewer=nisha"
-    headers = {"content-type": "application/x-www-form-urlencoded"}
-    first = client.post(
-        f"/desk/{decision_id}", content=body, headers=headers, follow_redirects=False
-    )
-    second = client.post(
-        f"/desk/{decision_id}", content=body, headers=headers, follow_redirects=False
-    )
+    body = {"approved": False, "reviewer": "nisha"}
+    first = client.post(f"/approvals/{decision_id}", json=body)
+    second = client.post(f"/approvals/{decision_id}", json=body)
 
-    assert first.headers["location"].startswith("/desk?answered=")
-    assert "already had an answer" in unquote(second.headers["location"])
+    assert first.status_code == 200
+    assert second.status_code == 409
+    assert "already has an answer" in second.json()["detail"]
 
 
 @pytest.mark.db
-def test_the_desk_and_the_json_route_record_an_answer_the_same_way(
+def test_answering_wakes_the_stage_that_was_waiting(
     client: TestClient, system, db: DbConnection
 ) -> None:
-    """One path to a money-adjacent row, used twice.
-
-    The page and `POST /approvals/{id}` call the same recorder, so the stage
-    is woken either way. A second implementation would be the one that forgot.
-    """
+    """An answer is the event the parked `approve` stage was waiting for."""
     a_ticket_waiting_for_a_person(client, system)
-    page = client.get("/desk").text
-    decision_id = int(page.split('action="/desk/')[1].split('"')[0])
+    decision_id = waiting_decision(client)
 
-    client.post(
-        f"/desk/{decision_id}",
-        content="answer=approve&reviewer=nisha",
-        headers={"content-type": "application/x-www-form-urlencoded"},
-        follow_redirects=False,
-    )
+    client.post(f"/approvals/{decision_id}", json={"approved": True, "reviewer": "nisha"})
 
     with db.cursor() as cur:
         cur.execute(
@@ -357,38 +417,18 @@ def test_the_desk_and_the_json_route_record_an_answer_the_same_way(
     assert row["lease_expires_at"] is None, "the parked stage was not woken"
 
 
-# --- rupees are for reading only ----------------------------------------------
-
-
-def test_paise_become_rupees_only_for_display_and_only_as_text() -> None:
-    """The one division in the system, and it returns a string on purpose.
-
-    A float rupee value that could travel back into a calculation is the exact
-    bug that storing whole paise in integers exists to prevent.
-    """
-    assert rupees(124900) == "\u20b91,249.00"
-    assert rupees(5) == "\u20b90.05"
-    assert rupees(0) == "\u20b90.00"
-    assert rupees(None) == ""
-    assert isinstance(rupees(100), str)
-
-
-# --- the import page -----------------------------------------------------------
+# --- importing orders ----------------------------------------------------------
 
 
 @pytest.mark.db
-def test_pasted_csv_is_imported_from_the_browser(client: TestClient, db: DbConnection) -> None:
+def test_pasted_csv_is_imported(client: TestClient, db: DbConnection) -> None:
     response = client.post(
-        "/desk/import",
-        content=(
-            "csv=order_ref%2Ccustomer_ref%2Cplaced_at%2Cstatus%0A"
-            "ORD-PASTE%2Ccust-9%2C2026-12-20%2Cdelivered"
-        ),
-        headers={"content-type": "application/x-www-form-urlencoded"},
+        "/imports",
+        json={"csv": "order_ref,customer_ref,placed_at,status\nORD-PASTE,cust-9,2026-12-20,delivered"},
     )
 
-    assert response.status_code == 200
-    assert "Wrote 1 row(s)" in response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["files"] == [{"shape": "orders", "written": 1, "skipped": 0}]
     with db.cursor() as cur:
         cur.execute(
             "select count(*) as n from shop.orders where tenant_id = %s and order_ref = 'ORD-PASTE'",
@@ -399,29 +439,79 @@ def test_pasted_csv_is_imported_from_the_browser(client: TestClient, db: DbConne
 
 
 @pytest.mark.db
-def test_a_refused_paste_comes_back_with_the_text_still_in_the_box(
-    client: TestClient,
-) -> None:
-    """A seller who has to re-type their paste will paste it somewhere else."""
-    response = client.post(
-        "/desk/import",
-        content="csv=Name%2CEmail%0Afoo%2Cbar",
-        headers={"content-type": "application/x-www-form-urlencoded"},
+def test_a_refused_paste_comes_back_with_the_reason(client: TestClient) -> None:
+    """A seller who is told only "400" will not work out which header to fix."""
+    response = client.post("/imports", json={"csv": "Name,Email\nfoo,bar"})
+
+    assert response.status_code == 422
+    assert "matches none of the five layouts" in response.json()["detail"]
+
+
+@pytest.mark.db
+def test_a_refused_paste_leaves_the_store_as_it_was(client: TestClient, db: DbConnection) -> None:
+    """Everything or nothing. The rollback is what makes that true."""
+    with db.cursor() as cur:
+        cur.execute("select count(*) as n from shop.orders where tenant_id = %s", (TENANT,))
+        row = cur.fetchone()
+    assert row is not None
+    before = int(row["n"])
+
+    client.post(
+        "/imports",
+        json={
+            "csv": (
+                "order_ref,customer_ref,placed_at,status\n"
+                "ORD-GOOD,cust-9,2026-12-20,delivered\n"
+                "ORD-BAD,cust-9,not-a-date,delivered"
+            )
+        },
     )
 
-    assert response.status_code == 200
-    assert "matches none of the five layouts" in response.text
-    assert "Name,Email" in response.text, "the pasted text was thrown away"
+    with db.cursor() as cur:
+        cur.execute("select count(*) as n from shop.orders where tenant_id = %s", (TENANT,))
+        row = cur.fetchone()
+    assert row is not None and int(row["n"]) == before, "a bad row left half an import behind"
 
 
-@pytest.mark.db
-def test_the_import_page_lists_every_layout_it_accepts(client: TestClient) -> None:
-    page = client.get("/desk/import").text
-    for name in ("orders", "order_lines", "payments", "shipment_events", "store_refunds"):
-        assert name in page
+def test_the_desk_can_list_every_layout_it_accepts(client: TestClient) -> None:
+    """The page lists these rather than hardcoding them, so they cannot drift."""
+    shapes = client.get("/imports").json()["shapes"]
+
+    assert {shape["name"] for shape in shapes} == {
+        "orders",
+        "order_lines",
+        "payments",
+        "shipment_events",
+        "store_refunds",
+    }
+    assert all(shape["required"] for shape in shapes)
 
 
-@pytest.mark.db
+# --- the limits a reviewer is shown ---------------------------------------------
+
+
+def test_the_desk_can_read_the_limits_the_policy_was_built_with(
+    client: TestClient, system
+) -> None:
+    """"Decides inside limits it cannot raise" with no figure is a slogan.
+
+    From the `policy_version` row, not from Python defaults, so what a
+    reviewer reads is what the rules actually used.
+    """
+    limits = client.get("/limits").json()
+
+    assert limits["profile"] == "local-free"
+    assert limits["money_mode"] == "simulated"
+    assert limits["policy"]["version"] == system.limits.version
+    assert limits["policy"]["auto_refund_ceiling_paise"] == (
+        system.limits.auto_refund_ceiling_paise
+    )
+    assert isinstance(limits["policy"]["unprovable_ceiling_paise"], int)
+
+
+# --- serving the built desk ------------------------------------------------------
+
+
 def test_the_port_a_seller_opens_lands_on_the_desk(client: TestClient) -> None:
     """Phase 0 is a desk someone runs themselves. A 404 at the root is a bug."""
     response = client.get("/", follow_redirects=False)
@@ -429,25 +519,85 @@ def test_the_port_a_seller_opens_lands_on_the_desk(client: TestClient) -> None:
     assert response.headers["location"] == "/desk"
 
 
-# --- one case, two doors ------------------------------------------------------
+def test_a_desk_that_was_never_built_says_how_to_build_it(system, monkeypatch, tmp_path) -> None:
+    """A fresh clone has no bundle, because git does not carry build output.
+
+    Someone who has just cloned this and run `nivaranam serve` has done
+    nothing wrong, so the answer is a sentence they can act on rather than a
+    404 or a traceback. The API behind it keeps working either way, which is
+    the second half of this test.
+    """
+    monkeypatch.setattr("nivaranam.web.api.STATIC", tmp_path / "never-built")
+    unbuilt = TestClient(create_app(system))
+
+    page = unbuilt.get("/desk")
+    assert page.status_code == 503
+    assert "has not been built yet" in page.text
+    assert "npm run build" in page.text
+
+    assert unbuilt.get("/health").status_code == 200, "the API went down with the UI"
+
+
+def test_every_desk_address_serves_the_same_page(system, monkeypatch, tmp_path) -> None:
+    """`/desk/import` is a view inside the bundle, not a file on disk.
+
+    A reviewer who reloads there, or bookmarks it, has to land on something.
+    """
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<!doctype html><title>built</title>")
+    monkeypatch.setattr("nivaranam.web.api.STATIC", static)
+    built = TestClient(create_app(system))
+
+    for address in ("/desk", "/desk/import", "/desk/anything-at-all"):
+        response = built.get(address)
+        assert response.status_code == 200, address
+        assert "built" in response.text, address
+
+
+def test_the_desk_address_cannot_be_used_to_read_other_files(
+    system, monkeypatch, tmp_path
+) -> None:
+    """The catch-all reads its path and discards it.
+
+    A route like `/desk/{path:path}` becomes a way out of `static/` the moment
+    somebody joins that path to a filename. It is never joined to anything.
+    """
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<!doctype html><title>built</title>")
+    (tmp_path / "secret.txt").write_text("not for the browser")
+    monkeypatch.setattr("nivaranam.web.api.STATIC", static)
+    built = TestClient(create_app(system))
+
+    response = built.get("/desk/../secret.txt")
+    assert "not for the browser" not in response.text
+
+
+def test_the_built_desk_is_what_the_repository_can_actually_produce() -> None:
+    """The source the tests above read is the source the build compiles.
+
+    Guards against the quiet failure where a file is renamed and a grep test
+    starts passing because it is now reading nothing.
+    """
+    assert (DESK_SOURCE / "views" / "CaseSheet.tsx").is_file()
+    assert (DESK_SOURCE / "main.tsx").is_file()
+    assert (DESK_SOURCE.parent / "index.html").is_file()
+    assert (DESK_SOURCE.parent / "package.json").is_file()
+
+
+# --- one case, one door ---------------------------------------------------------
 #
-# `GET /approvals` and the desk now build from the same `_waiting_detail`.
-# These are the tests that keep them from drifting apart again: the route has
-# to carry enough for a reviewer to answer from, and the figures it serves
-# have to be the figures the page shows.
+# `GET /approvals` is the only way onto the queue now. These are the tests that
+# keep it carrying enough to answer from: a reviewer cannot decide from a
+# reason code, and a client that has to fetch the records itself gets to decide
+# for itself what "the records" means.
 
 
 @pytest.mark.db
 def test_the_approvals_route_carries_the_records_not_just_a_reason_code(
     client: TestClient, system
 ) -> None:
-    """A queue of reason codes is not something a person can answer from.
-
-    The desk is a client of this route. If it serves only `reason` and a list
-    of finding codes, every client has to go and fetch the order, the lines
-    and the message for itself -- and each one gets to decide differently what
-    "the records" means.
-    """
     ticket_id = a_ticket_waiting_for_a_person(client, system)
     case = client.get("/approvals").json()[0]
 
@@ -463,9 +613,7 @@ def test_the_approvals_route_carries_the_records_not_just_a_reason_code(
 
 
 @pytest.mark.db
-def test_the_route_keeps_the_fields_its_older_callers_read(
-    client: TestClient, system
-) -> None:
+def test_the_route_keeps_the_fields_its_older_callers_read(client: TestClient, system) -> None:
     """Adding to a published shape is safe; moving what was there is not."""
     a_ticket_waiting_for_a_person(client, system)
     case = client.get("/approvals").json()[0]
@@ -488,11 +636,12 @@ def test_the_route_keeps_the_fields_its_older_callers_read(
 def test_money_is_whole_paise_everywhere_the_route_reports_it(
     client: TestClient, system
 ) -> None:
-    """The API's job is the integer; rounding it is the client's.
+    """The API's job is the integer; writing it as rupees is the client's.
 
     A float rupee value that could travel back into a calculation is the bug
     the whole paise discipline exists to prevent, so the route must not be the
-    place one is invented.
+    place one is invented. `frontend/src/format.ts` does the division, once,
+    and returns a string -- and `node --test` checks the arithmetic.
     """
     a_ticket_waiting_for_a_person(client, system)
     case = client.get("/approvals").json()[0]
@@ -507,12 +656,33 @@ def test_money_is_whole_paise_everywhere_the_route_reports_it(
 
 
 @pytest.mark.db
-def test_the_page_and_the_route_report_the_same_amount(
-    client: TestClient, system
+def test_a_ticket_that_names_no_order_is_not_on_the_desk(
+    client: TestClient, system, db: DbConnection
 ) -> None:
-    """Same case, same arithmetic, whichever door it comes through."""
-    a_ticket_waiting_for_a_person(client, system)
-    case = client.get("/approvals").json()[0]
-    page = client.get("/desk").text
+    """`reports/m13.py` counted twelve where the desk showed eleven.
 
-    assert rupees(case["captured_paise"]) in page
+    A ticket naming no order reaches a person (ADR-014) and has **no approve
+    stage** -- it is skipped -- so there is nothing on the desk to press a
+    button on. Counting `human` decisions and calling that the queue is the
+    bug `store/approvals.py` exists to prevent, and this is the case that
+    found it. The desk still has a sentence for a case with no records,
+    because `records_unavailable` can reach it.
+    """
+    ticket_id = a_ticket_waiting_for_a_person(client, system, order_ref=None)
+
+    decision = artifacts.load_decision(db, TENANT, ticket_id)
+    assert decision is not None
+    assert (decision.outcome, decision.reason) == ("human", "no_order_named")
+
+    with db.cursor() as cur:
+        cur.execute(
+            "select status from ticket_stage where tenant_id = %s and ticket_id = %s "
+            "and stage = 'approve'",
+            (TENANT, ticket_id),
+        )
+        row = cur.fetchone()
+    assert row is not None and row["status"] == "skipped"
+
+    assert client.get("/approvals").json() == [], (
+        "a decision with no approve stage was offered to a reviewer anyway"
+    )
