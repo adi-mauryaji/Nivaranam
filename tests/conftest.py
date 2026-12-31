@@ -197,3 +197,43 @@ def budget_today(conn: DbConnection, *, tenant_id: str = TENANT) -> int:
         )
         row = cur.fetchone()
     return int(row["unprovable_refunded_paise"]) if row else 0
+
+
+#: One reviewer account, shared by every suite that drives the desk.
+#:
+#: Reviewer login (ADR-082) closed `/approvals`, `/limits`, `/imports` and the
+#: ticket reads, so a suite about what the desk *shows* has to get through the
+#: door first. The door has its own suite -- `test_login.py` -- which builds
+#: its clients by hand precisely so it can arrive without one of these.
+DESK_EMAIL = "reviewer@test.example"
+DESK_NAME = "Test Reviewer"
+DESK_PASSWORD = "a long enough test password"
+
+
+def sign_in_at_the_desk(client: object, conn: DbConnection, tenant_id: str = TENANT) -> int:
+    """Make the account if it is missing, sign this client in, return its id.
+
+    `client` is a `fastapi.testclient.TestClient`; typed loosely so this
+    module does not import FastAPI for one helper. The cookie lands in the
+    client's jar, so every later request on it carries the session.
+    """
+    from nivaranam.store import reviewers
+
+    existing = [r for r in reviewers.everyone(conn, tenant_id) if r.email == DESK_EMAIL]
+    if existing:
+        account = existing[0]
+    else:
+        account = reviewers.add(
+            conn,
+            tenant_id,
+            email=DESK_EMAIL,
+            display_name=DESK_NAME,
+            password=DESK_PASSWORD,
+        )
+    conn.commit()
+
+    response = client.post(  # type: ignore[attr-defined]
+        "/login", json={"email": DESK_EMAIL, "password": DESK_PASSWORD}
+    )
+    assert response.status_code == 200, response.text
+    return account.id

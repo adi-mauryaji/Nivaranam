@@ -17,6 +17,11 @@ import react from "@vitejs/plugin-react";
  *
  * The dev server proxies everything the API owns back to `nivaranam serve`, so
  * `npm run dev` gives hot reload against the real database rather than a mock.
+ * The list below is every path the client sends to, and it has to stay that:
+ * `/limits` and `/imports` were added to `api.ts` and not to this list, so
+ * `npm run dev` had been serving a desk whose profile strip never loaded and
+ * whose import page could not reach the server. Nothing failed in CI, because
+ * CI builds and never runs the dev server.
  */
 const API = "http://127.0.0.1:8000";
 
@@ -28,7 +33,16 @@ export default defineConfig({
   },
   server: {
     proxy: Object.fromEntries(
-      ["/approvals", "/tickets", "/health"].map((path) => [
+      [
+        "/approvals",
+        "/tickets",
+        "/health",
+        "/limits",
+        "/imports",
+        "/login",
+        "/logout",
+        "/me",
+      ].map((path) => [
         path,
         { target: API, changeOrigin: true },
       ]),

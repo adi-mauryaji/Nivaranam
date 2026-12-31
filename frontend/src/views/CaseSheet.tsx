@@ -140,12 +140,10 @@ function TheRecord({ waiting }: { waiting: Case }) {
 
 function WhyItStopped({
   waiting,
-  reviewer,
   busy,
   onAnswer,
 }: {
   waiting: Case
-  reviewer: string
   busy: boolean
   onAnswer: (approved: boolean, note: string) => void
 }) {
@@ -211,7 +209,7 @@ function WhyItStopped({
           <button
             type="button"
             className="approve"
-            disabled={busy || reviewer.trim() === ""}
+            disabled={busy}
             onClick={() => onAnswer(true, note)}
           >
             {proposed !== null && proposed > 0 ? `Approve ${rupees(proposed)}` : "Approve"}
@@ -219,7 +217,7 @@ function WhyItStopped({
           <button
             type="button"
             className="refuse"
-            disabled={busy || reviewer.trim() === ""}
+            disabled={busy}
             onClick={() => onAnswer(false, note)}
           >
             Refuse
@@ -232,13 +230,11 @@ function WhyItStopped({
 
 export function CaseSheet({
   waiting,
-  reviewer,
   busy,
   leaving,
   onAnswer,
 }: {
   waiting: Case
-  reviewer: string
   busy: boolean
   leaving: boolean
   onAnswer: (approved: boolean, note: string) => void
@@ -255,7 +251,7 @@ export function CaseSheet({
 
       <div className="spread">
         <TheRecord waiting={waiting} />
-        <WhyItStopped waiting={waiting} reviewer={reviewer} busy={busy} onAnswer={onAnswer} />
+        <WhyItStopped waiting={waiting} busy={busy} onAnswer={onAnswer} />
       </div>
 
       <div className="written">

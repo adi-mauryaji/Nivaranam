@@ -267,18 +267,25 @@ def save_approval(
     reviewer: str,
     approved: bool,
     note: str = "",
+    reviewer_id: int | None = None,
 ) -> bool:
     """Record a reviewer's answer. `False` means this decision already had one.
 
     `approval_one_per_decision` makes a second answer impossible rather than
     last-one-wins: two reviewers clicking at once is an ordinary event, and
     which of them won should not decide whether money moves.
+
+    `reviewer` is the name the row reads as; `reviewer_id` is the account that
+    was signed in when it was recorded (migration 0007). The web layer copies
+    the name off that account, so the two agree by construction -- the id is
+    what makes the name checkable after somebody is renamed, and `None` is
+    what the rows written before there were accounts honestly say.
     """
     with conn.cursor() as cur:
         cur.execute(
-            "insert into approval (tenant_id, decision_id, reviewer, approved, note) "
-            "values (%s, %s, %s, %s, %s) on conflict (decision_id) do nothing returning id",
-            (tenant_id, decision_id, reviewer, approved, note),
+            "insert into approval (tenant_id, decision_id, reviewer, approved, note, reviewer_id) "
+            "values (%s, %s, %s, %s, %s, %s) on conflict (decision_id) do nothing returning id",
+            (tenant_id, decision_id, reviewer, approved, note, reviewer_id),
         )
         return cur.fetchone() is not None
 

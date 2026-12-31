@@ -8,7 +8,14 @@
  * that says a nothing-field is "₹0.00" has told a reviewer a figure.
  *
  * Nothing here can ask for money to move. `answer` sends a yes or a no and a
- * name; there is no amount in the body and the server would refuse one.
+ * note; there is no amount in the body and the server would refuse one -- and
+ * since reviewer login there is no name in it either. The signature is copied
+ * off the session server-side, so the desk cannot sign as somebody: a body
+ * carrying `reviewer` comes back 422 rather than being overridden quietly.
+ *
+ * A 401 is an ordinary answer here, not a fault. It is what a fresh page load
+ * gets before anyone signs in, and what a 12-hour session gets when it runs
+ * out mid-shift; both land on the login screen.
  */
 
 export type Finding = { code: string; detail: string }
@@ -77,6 +84,12 @@ export type Limits = {
   investigator: string
   pipeline: number
   policy: PolicyLimits
+}
+
+/** Who is at the desk. No token: that lives in an HttpOnly cookie. */
+export type SignedIn = {
+  email: string
+  display_name: string
 }
 
 export type Shape = {
@@ -153,16 +166,37 @@ export const api = {
   /**
    * Record an answer. Does not move money: the worker does, after re-running
    * the whole policy on fresh records.
+   *
+   * The name comes back in the reply rather than going out in the request --
+   * the server reads it off the session, and showing what it recorded is how
+   * the page can say "recorded as Priya Nair" truthfully.
    */
-  answer: (decisionId: number, approved: boolean, reviewer: string, note: string) =>
+  answer: (decisionId: number, approved: boolean, note: string) =>
     send<{ decision_id: number; approved: boolean; reviewer: string }>(
       `/approvals/${decisionId}`,
       {
         method: "POST",
         headers: JSON_BODY,
-        body: JSON.stringify({ approved, reviewer, note }),
+        body: JSON.stringify({ approved, note }),
       },
     ),
+
+  /** Who is signed in. A 401 here is the usual answer, not a failure. */
+  me: () => send<SignedIn>("/me"),
+
+  /**
+   * Sign in. The password goes out once and is never held in this client:
+   * the reply carries a name and the session arrives as a cookie the page
+   * cannot read.
+   */
+  login: (email: string, password: string) =>
+    send<SignedIn>("/login", {
+      method: "POST",
+      headers: JSON_BODY,
+      body: JSON.stringify({ email, password }),
+    }),
+
+  logout: () => send<{ signed_out: boolean }>("/logout", { method: "POST" }),
 
   importCsv: (csv: string) =>
     send<ImportReport>("/imports", {

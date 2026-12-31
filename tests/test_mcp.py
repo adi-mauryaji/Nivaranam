@@ -24,6 +24,7 @@ from nivaranam.mcp_door import READ_ONLY_TOOLS, build_server
 from nivaranam.pipeline.worker import drain
 from nivaranam.store.db import DbConnection
 from nivaranam.store.seed import seed_store
+from tests.conftest import sign_in_at_the_desk
 from nivaranam.web.api import create_app
 
 TENANT = "t-dev"
@@ -65,8 +66,16 @@ def door(system):
 
 
 @pytest.fixture
-def client(system) -> TestClient:
-    return TestClient(create_app(system))
+def client(system, db: DbConnection) -> TestClient:
+    """Already signed in: these suites are about the desk, not its door.
+
+    Reviewer login (ADR-082) closed every route below except intake and
+    health. The door itself is tested in `test_login.py`, which builds its
+    clients without this fixture so it can arrive at them unauthenticated.
+    """
+    built = TestClient(create_app(system))
+    sign_in_at_the_desk(built, db, TENANT)
+    return built
 
 
 def tools(door: Any) -> dict[str, Any]:
@@ -242,7 +251,7 @@ def test_an_answered_case_leaves_the_queue(door, client, system) -> None:
 
     answered = client.post(
         f"/approvals/{decision_id}",
-        json={"approved": False, "reviewer": "adi", "note": ""},
+        json={"approved": False, "note": ""},
     )
     assert answered.status_code == 200, answered.text
 

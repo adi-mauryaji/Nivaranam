@@ -23,6 +23,7 @@ from nivaranam.store import artifacts
 from nivaranam.store.db import DbConnection
 from nivaranam.store.seed import seed_store
 from nivaranam.web.api import create_app
+from tests.conftest import sign_in_at_the_desk
 
 TENANT = "t-dev"
 
@@ -61,8 +62,15 @@ def system(db: DbConnection, db_url: str, tmp_path: Path):
 
 
 @pytest.fixture
-def client(system) -> TestClient:
-    return TestClient(create_app(system))
+def client(system, db: DbConnection) -> TestClient:
+    """Already signed in: the read path this suite checks is behind the door.
+
+    Reviewer login (ADR-082) closed `GET /tickets/{id}`, which is how a person
+    finds out that a ticket stopped. `test_login.py` owns the door itself.
+    """
+    built = TestClient(create_app(system))
+    sign_in_at_the_desk(built, db, TENANT)
+    return built
 
 
 class InvestigatorThatMustNotBeCalled:

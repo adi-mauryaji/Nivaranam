@@ -103,8 +103,13 @@ a { color: inherit; }
 
 .masthead nav {
   display: flex;
+  align-items: baseline;
   gap: 1.1rem;
   font-size: 0.9rem;
+  /* Takes the rest of the row so the signed-in name can sit at the far
+     edge. Without it `margin-left: auto` on `.whoami` has no room to push
+     into, and the name reads as a third navigation link. */
+  flex: 1;
 }
 
 .masthead nav a {
@@ -145,19 +150,117 @@ a { color: inherit; }
   .standing li { padding: 0; border-left: 0; }
 }
 
-/* The name that goes on the row. Not a login: Phase 6 has the login, and
-   saying so beats a box that looks like one. */
-.signing {
-  display: grid;
-  gap: 0.2rem;
-  max-width: 24rem;
-  margin-bottom: 1.5rem;
+/* --- the door ------------------------------------------------------------
+
+   A sheet, like a case, because that is what this desk is made of. Its left
+   edge is the plain rule and not one of the three accents: those mean
+   "refuses money", "asserted but unchecked" and "lets money move", and a
+   door means none of the three.
+
+   The name box this replaces used to sit here, with a line under it admitting
+   that nothing checked it. */
+
+.door {
+  background: var(--sheet);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--rule);
+  border-radius: 2px;
+  padding: 1.6rem 1.6rem 1.4rem;
+  margin: 2.25rem 0;
+  max-width: 28rem;
 }
 
-.signing label { display: grid; gap: 0.2rem; font-size: 0.8rem; color: var(--quiet); }
-.signing input { font: inherit; padding: 0.4rem 0.55rem; color: var(--ink);
-                 background: var(--sheet); border: 1px solid var(--rule); border-radius: 2px; }
-.signing p { margin: 0.15rem 0 0; font-size: 0.78rem; color: var(--quiet); }
+.door h1 {
+  margin: 0 0 0.6rem;
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Serif, because a person wrote it: the same boundary the case sheet draws
+   between what a database vouches for and what somebody asserted. */
+.door-why {
+  font-family: var(--serif);
+  margin: 0 0 1.4rem;
+  color: var(--quiet);
+  max-width: 44ch;
+  line-height: 1.55;
+}
+
+.door form { display: grid; gap: 0.9rem; }
+
+.door label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  color: var(--quiet);
+}
+
+.door input {
+  font: inherit;
+  padding: 0.45rem 0.6rem;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+}
+
+.door input:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+/* Filled, because it is the only action on this page -- but ink and not
+   `--paid`. The green one is reserved by this stylesheet for the control that
+   lets money move, and signing in does not. A door that borrows the colour of
+   the Approve button teaches the wrong thing about what green means here. */
+.door button {
+  justify-self: start;
+  margin-top: 0.2rem;
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  color: var(--paper);
+}
+
+.door button:disabled { cursor: progress; opacity: 0.55; }
+
+.door .notice { margin: 0; }
+
+.door-note {
+  margin: 1.4rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--hairline);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: var(--quiet);
+  max-width: 48ch;
+}
+
+.door-note code { font-family: var(--mono); font-size: 0.9em; }
+
+/* Who is answering, in the masthead, because the whole point of the login is
+   that the approval row says who -- so the page says who too. */
+/* Far right, away from the two links, because it is not somewhere to go. */
+.whoami {
+  margin-left: auto;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+
+/* Once the masthead wraps, `flex: 1` would leave the nav on a line of its own
+   with the name stranded at the far edge of an empty row. */
+@media (max-width: 40rem) {
+  .masthead nav { flex: 0 1 auto; }
+  .whoami { margin-left: 0; }
+}
+
+.signout {
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.25rem 0.6rem;
+  background: transparent;
+  border: 1px solid var(--hairline);
+  color: var(--quiet);
+}
+
+.signout:hover { border-color: var(--rule); color: var(--ink); }
 
 /* --- the queue ---------------------------------------------------------- */
 

@@ -13,7 +13,7 @@ import { useEffect, useState } from "react"
 
 import { ApiError, api, type ImportReport, type Shape } from "../api.ts"
 
-export function ImportOrders() {
+export function ImportOrders({ onSignedOut }: { onSignedOut: () => void }) {
   const [shapes, setShapes] = useState<Shape[]>([])
   const [pasted, setPasted] = useState("")
   const [report, setReport] = useState<ImportReport | null>(null)
@@ -42,6 +42,11 @@ export function ImportOrders() {
       setReport(await api.importCsv(pasted))
       setPasted("")
     } catch (error) {
+      // Same as the queue: an expired session is not a refused import.
+      if (error instanceof ApiError && error.status === 401) {
+        onSignedOut()
+        return
+      }
       setProblem(error instanceof ApiError ? error.message : String(error))
     } finally {
       setBusy(false)

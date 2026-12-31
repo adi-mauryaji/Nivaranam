@@ -10,10 +10,18 @@ is the design:
   file, which is the same property the `RefundGateway` port has.
 - **No route takes a destination.** A refund can only go back to the payment
   it came from.
-- **No login, and therefore no listening on a public address.** Phase 0 has
-  no reviewer login, so `bootstrap.py` refuses to bind `local-free` to
-  anything but 127.0.0.1. The approval route exists and is reachable only
-  from this machine.
+- **No route trusts a caller about who they are.** There is a login now
+  (ADR-082): the signature on an approval is copied off the signed-in
+  account, and `ReviewerAnswer` has no field for a name, so a body that
+  supplies one is refused rather than overridden. `bootstrap.py` still
+  refuses to bind `local-free` anywhere but 127.0.0.1 -- not for want of a
+  login any more, but for want of TLS: this process serves plain HTTP, and a
+  password crossing a network in the clear is worse than no password.
+
+Open without a session: intake (`POST /tickets`), `GET /health`, the login
+route itself, and the bundle -- the page has to load before anybody can sign
+in through it. Everything else needs one, including the read-only routes,
+because the queue carries customers' own messages and their order records.
 
 The read path shows failures rather than hiding them: `degraded` lists every
 stage that failed with its error code, and `/explain` names the parts it
@@ -38,7 +46,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from nivaranam.store import artifacts
+from nivaranam.store import artifacts, reviewers
 from nivaranam.store import tickets as queue
 from nivaranam.store.approvals import waiting_for_a_person
 from nivaranam.store.db import DbConnection, connection
@@ -53,6 +61,18 @@ from nivaranam.store.tickets import Stage, StageStatus
 #: `_NO_BUNDLE` below until someone runs the build. That is deliberate: a
 #: checked-in bundle is a second copy of the UI that nobody rebuilds.
 STATIC = Path(__file__).parent / "static"
+
+#: The session cookie's name. `HttpOnly` so an injected script cannot read it
+#: -- this desk renders a customer's own words and a shop's own line
+#: descriptions, which ADR-036 calls untrusted text -- and `SameSite=Lax` so
+#: another site cannot make a reviewer's browser answer a case. Lax is the
+#: defence for the POST; the JSON content type is a second one, since an HTML
+#: form on another site cannot send it.
+#:
+#: Not `Secure`, because there is no TLS here. That is not a shortcut taken
+#: and forgotten: it is the reason `bootstrap.py` still refuses to bind this
+#: profile anywhere but 127.0.0.1, and the refusal says so.
+SESSION_COOKIE = "nivaranam_session"
 
 #: **Escaping is React's job now, and this is the line that replaces
 #: autoescape.** The blueprint accepted jinja2 on the condition that the
@@ -119,7 +139,7 @@ class NewTicket(BaseModel):
 
 
 class ReviewerAnswer(BaseModel):
-    """What a reviewer sends. Note again what is not here: an amount.
+    """What a reviewer sends. Note what is not here: an amount, or a name.
 
     Strict on purpose, in both directions. `approved` has no default, so a
     truncated or hand-written body is a 422 rather than an answer -- it used
@@ -128,13 +148,46 @@ class ReviewerAnswer(BaseModel):
     body carrying `amount_paise` is refused out loud instead of having the
     field quietly ignored: the ignoring was correct, but silence about it
     leaves a caller believing they set a figure.
+
+    **`reviewer` left with migration 0007 and this is the same rule applied to
+    it.** The signature is copied off the signed-in account, so a body naming
+    its own reviewer is now refused for the same reason an amount is: ignoring
+    it is safe for the money and leaves the caller believing they signed as
+    somebody.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     approved: bool
-    reviewer: str = Field(default="unnamed", max_length=200)
     note: str = Field(default="", max_length=2_000)
+
+
+class SignIn(BaseModel):
+    """An email and a password, and nothing that could stand in for them.
+
+    No "remember me", no session length, no redirect target: each of those is
+    a field a caller sets to change what the server does afterwards, and this
+    route has one job. The password's ceiling is generous rather than tight --
+    a passphrase is a good password -- but it is a ceiling, because scrypt is
+    asked to hash whatever arrives here.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=320)
+    password: str = Field(min_length=1, max_length=1_024)
+
+
+class SignedIn(BaseModel):
+    """Who is at the desk. The session token is not in here.
+
+    Deliberately: a body is logged, pasted into a bug report and read out of a
+    browser's network tab, and the cookie already carries the token to the one
+    place that needs it.
+    """
+
+    email: str
+    display_name: str
 
 
 class PastedCsv(BaseModel):
@@ -181,6 +234,30 @@ Db: TypeAlias = Annotated[DbConnection, Depends(_db)]
 Sys: TypeAlias = Annotated[Any, Depends(_current)]
 
 
+def _signed_in(request: Request, conn: Db, system: Sys) -> reviewers.Reviewer:
+    """The account behind this request's cookie, or a 401.
+
+    Written as a dependency rather than a middleware so that which routes are
+    open is visible in each route's own signature. A middleware with a list of
+    exempt paths is a second place to keep in step with the routes, and the
+    failure it produces is a route quietly becoming public when it is renamed.
+
+    The same 401 for every way of not being signed in, and it names the fix
+    rather than the cause: there is nothing a caller does differently on
+    "expired" than on "never had one".
+    """
+    who = reviewers.whoever_holds(
+        conn, system.settings.tenant_id, request.cookies.get(SESSION_COOKIE, "")
+    )
+    if who is None:
+        raise HTTPException(status_code=401, detail="sign in to use the desk")
+    return who
+
+
+#: A route that needs a reviewer. Reading the annotation is how you tell.
+Who: TypeAlias = Annotated[reviewers.Reviewer, Depends(_signed_in)]
+
+
 def _record_answer(
     conn: DbConnection,
     system: Any,
@@ -189,6 +266,7 @@ def _record_answer(
     approved: bool,
     reviewer: str,
     note: str,
+    reviewer_id: int | None = None,
 ) -> bool:
     """Record a reviewer's answer and wake the stage waiting on it.
 
@@ -202,7 +280,13 @@ def _record_answer(
     """
     tenant = system.settings.tenant_id
     recorded = artifacts.save_approval(
-        conn, tenant, decision_id, reviewer=reviewer, approved=approved, note=note
+        conn,
+        tenant,
+        decision_id,
+        reviewer=reviewer,
+        approved=approved,
+        note=note,
+        reviewer_id=reviewer_id,
     )
 
     if recorded:
@@ -311,6 +395,105 @@ def create_app(system: Any) -> FastAPI:
     )
     app.state.system = resolved
 
+    # --- the door ---------------------------------------------------------
+    #
+    # Three routes, and the first thing in the file after the app itself,
+    # because the door comes before the rooms. The signature on an approval is
+    # the record of who released money the policy refused to release by
+    # itself; until migration 0007 it was a name typed into a box, and the
+    # page admitted as much.
+    #
+    # What is not here: no registration route, no password-reset route, no
+    # "forgot password" mail. Accounts are made with `nivaranam reviewer add`
+    # by somebody with a shell on the machine, which is the same person who
+    # can read the database anyway. A reset-by-email flow would add an outward
+    # channel to a process whose whole claim is that it has three of them.
+
+    @app.post("/login")
+    def login(payload: Annotated[SignIn, Body()], conn: Db, system: Sys, response: Response) -> SignedIn:
+        """Exchange a password for a session cookie.
+
+        One refusal for every way of failing -- no such address, wrong
+        password, disabled account -- because a login form that distinguishes
+        them is a list of who works here, checkable from outside.
+
+        The exception is having no accounts at all, which is not a failed
+        sign-in but an unfinished setup, and gets a 503 naming the command
+        that finishes it. Same idiom as `/desk` answering 503 with the three
+        build commands: somebody who has just cloned this has done nothing
+        wrong, and the reply should be a sentence they can act on.
+        """
+        tenant = system.settings.tenant_id
+        if not reviewers.anybody(conn, tenant):
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    f"no reviewer account exists for {tenant}, so nobody can sign in yet. "
+                    f"Make one with `nivaranam reviewer add <email>`."
+                ),
+            )
+
+        opened = reviewers.sign_in(
+            conn, tenant, email=payload.email, password=payload.password
+        )
+        if opened is None:
+            # The attempt is recorded, and the password is not. There is no
+            # lockout here -- it is a way to put a reviewer out of their own
+            # desk from outside -- so these rows are what is left to notice a
+            # guesser by, and the guess itself is often a real password of
+            # that person's somewhere else.
+            artifacts.record_event(
+                conn,
+                tenant,
+                kind="reviewer_sign_in_refused",
+                payload={"email": payload.email.strip().lower()},
+            )
+            conn.commit()
+            raise HTTPException(status_code=401, detail="that email and password do not match")
+
+        # Successes too, or the log only ever shows failures and a quiet one
+        # reads as all-clear rather than as nobody having tried.
+        artifacts.record_event(
+            conn,
+            tenant,
+            kind="reviewer_signed_in",
+            payload={"email": opened.reviewer.email, "reviewer_id": opened.reviewer.id},
+        )
+        conn.commit()
+        response.set_cookie(
+            SESSION_COOKIE,
+            opened.token,
+            httponly=True,
+            samesite="lax",
+            path="/",
+            max_age=reviewers.SESSION_HOURS * 3600,
+        )
+        return SignedIn(email=opened.reviewer.email, display_name=opened.reviewer.display_name)
+
+    @app.post("/logout")
+    def logout(request: Request, conn: Db, system: Sys, response: Response) -> dict[str, bool]:
+        """End this session. Succeeds whatever state it was in.
+
+        Not gated behind `Who` on purpose: a reviewer whose session has
+        already expired must still be able to press Sign out and have the
+        cookie go away, and "could not sign out" is a sentence that makes
+        somebody walk away from a desk believing the opposite of the truth.
+        """
+        reviewers.sign_out(
+            conn, system.settings.tenant_id, request.cookies.get(SESSION_COOKIE, "")
+        )
+        conn.commit()
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return {"signed_out": True}
+
+    @app.get("/me")
+    def me(who: Who) -> SignedIn:
+        """Who is signed in. The desk asks this before drawing anything.
+
+        A 401 here is the ordinary answer on a fresh page load, not an error:
+        it is how the client decides between a login screen and a queue.
+        """
+        return SignedIn(email=who.email, display_name=who.display_name)
 
     @app.post("/tickets", status_code=201)
     def post_ticket(payload: Annotated[NewTicket, Body()], conn: Db, system: Sys) -> TicketCreated:
@@ -348,7 +531,7 @@ def create_app(system: Any) -> FastAPI:
         return TicketCreated(ticket_id=ticket.id, status=ticket.status, created=created)
 
     @app.get("/tickets/{ticket_id}")
-    def get_ticket(ticket_id: int, conn: Db, system: Sys) -> dict[str, Any]:
+    def get_ticket(ticket_id: int, conn: Db, system: Sys, who: Who) -> dict[str, Any]:
         """The ticket and its stages. `degraded` empty means nothing failed."""
         tenant = system.settings.tenant_id
         ticket = queue.get_ticket(conn, tenant, ticket_id)
@@ -383,7 +566,7 @@ def create_app(system: Any) -> FastAPI:
         }
 
     @app.get("/tickets/{ticket_id}/explain")
-    def explain(ticket_id: int, conn: Db, system: Sys) -> dict[str, Any]:
+    def explain(ticket_id: int, conn: Db, system: Sys, who: Who) -> dict[str, Any]:
         """Why this happened. Missing parts are named, not left out.
 
         An explanation with a silently absent case file reads as "there was
@@ -433,7 +616,7 @@ def create_app(system: Any) -> FastAPI:
         }
 
     @app.get("/approvals")
-    def approvals(conn: Db, system: Sys) -> list[dict[str, Any]]:
+    def approvals(conn: Db, system: Sys, who: Who) -> list[dict[str, Any]]:
         """Tickets waiting for a person, with the case each one is waiting on.
 
         This carries the records too -- the order, its lines, what the courier
@@ -459,6 +642,7 @@ def create_app(system: Any) -> FastAPI:
         payload: Annotated[ReviewerAnswer, Body()],
         conn: Db,
         system: Sys,
+        who: Who,
     ) -> dict[str, Any]:
         """Record a reviewer's answer. Does not move money: the worker does.
 
@@ -466,15 +650,19 @@ def create_app(system: Any) -> FastAPI:
         stage re-runs the whole policy on fresh records before paying, and a
         hard rule or a changed record voids the approval -- which is why this
         route can afford to be this small.
+
+        The name on the row comes from `who` and the body has no field for
+        one, so the approval record cannot disagree with the session that
+        produced it. That is the whole of what migration 0007 bought.
         """
-        reviewer = payload.reviewer.strip() or "unnamed"
         recorded = _record_answer(
             conn,
             system,
             decision_id,
             approved=payload.approved,
-            reviewer=reviewer,
+            reviewer=who.display_name,
             note=payload.note.strip(),
+            reviewer_id=who.id,
         )
 
         if not recorded:
@@ -483,7 +671,11 @@ def create_app(system: Any) -> FastAPI:
             # money moves.
             raise HTTPException(status_code=409, detail="this decision already has an answer")
 
-        return {"decision_id": decision_id, "approved": payload.approved, "reviewer": reviewer}
+        return {
+            "decision_id": decision_id,
+            "approved": payload.approved,
+            "reviewer": who.display_name,
+        }
 
     # --- what the desk needs to draw itself -------------------------------
     #
@@ -492,7 +684,7 @@ def create_app(system: Any) -> FastAPI:
     # exactly what `nivaranam import` already does from the command line.
 
     @app.get("/limits")
-    def limits(system: Sys) -> dict[str, Any]:
+    def limits(system: Sys, who: Who) -> dict[str, Any]:
         """The numbers the policy runs on, and which profile is running.
 
         A desk that says "decides inside limits it cannot raise" without
@@ -509,7 +701,7 @@ def create_app(system: Any) -> FastAPI:
         }
 
     @app.get("/imports")
-    def import_shapes() -> dict[str, Any]:
+    def import_shapes(who: Who) -> dict[str, Any]:
         """The five CSV layouts, so the page can list them rather than hardcode them.
 
         A header matching none of them is refused rather than guessed at, and
@@ -529,7 +721,9 @@ def create_app(system: Any) -> FastAPI:
         }
 
     @app.post("/imports")
-    def import_csv(payload: Annotated[PastedCsv, Body()], conn: Db, system: Sys) -> dict[str, Any]:
+    def import_csv(
+        payload: Annotated[PastedCsv, Body()], conn: Db, system: Sys, who: Who
+    ) -> dict[str, Any]:
         """Import one pasted CSV table. Everything or nothing.
 
         A refusal is a 422 carrying the reason, and the page keeps the pasted

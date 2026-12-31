@@ -416,12 +416,17 @@ def refuse_bad_combinations(settings: Settings) -> None:
                 f"run against a simulated ledger."
             )
 
-    # Phase 0 has no login. A listener on any other address is an approval
-    # page anybody can reach, and the approval page moves money.
+    # There IS a login now (ADR-082), and this refusal stays -- its reason has
+    # changed, not its verdict. This process serves plain HTTP, so on any
+    # other address the password that opens the approval page would cross a
+    # network in the clear, and a password sent in the clear is worse than no
+    # password: it is the same exposure plus a false sense of a door.
     if settings.profile == "local-free" and settings.bind != "127.0.0.1":
         raise StartupRefused(
-            f"profile local-free bound to {settings.bind}. This phase has no login, and the "
-            f"approval page releases refunds, so it may only listen on 127.0.0.1."
+            f"profile local-free bound to {settings.bind}. There is a reviewer login, but no "
+            f"TLS: a password would cross the network in the clear and the approval page "
+            f"releases refunds. It may only listen on 127.0.0.1. Put a TLS terminator in "
+            f"front of it before changing this."
         )
 
     # Real customer data to a free-tier key. The blueprint's §11 restriction:

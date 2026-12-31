@@ -102,8 +102,16 @@ uv run nivaranam migrate
 uv run nivaranam seed --set dev     # 30 development tickets and their orders
 uv run nivaranam check              # what this configuration will actually do
 uv run nivaranam run --once         # work the queue
+uv run nivaranam reviewer add you@example.com   # an account for the desk
 uv run nivaranam serve              # API, and the approval desk at /desk
 ```
+
+The desk asks you to sign in, and the name on every approval is the account
+that gave it rather than a box anybody can type into. Accounts are made at the
+command line only — there is no sign-up page and no reset-by-email, because
+this process has three outward channels and does not want a fourth. The
+password is read from the terminal, never from an argument, so it does not
+land in your shell history.
 
 The desk is a React page, compiled into the Python package and served by the
 same process — one port, one thing to run. The compiled output is not in git,
@@ -130,7 +138,14 @@ three tools and deliberately no tool that can approve or pay.
 
 ## What is deliberately not built
 
-- **No reviewer login**, so the approval desk binds to localhost only.
+- **No TLS**, so the desk binds to localhost only. There *is* a reviewer login
+  now, which is why this line is about encryption: a password crossing a
+  network in the clear would be worse than no password, so the process refuses
+  to listen anywhere else until something terminates TLS in front of it.
+- **No roles and no password reset.** A reviewer has one power — answering a
+  waiting case — so there is nothing for a role to describe, and an account is
+  taken off the desk with `nivaranam reviewer disable`, which ends the sessions
+  it already had.
 - **No live store**: every refund so far is simulated or a sandbox one.
 - **No graph framework.** It was the next planned phase and the measurement said
   not to: zero of the wrong answers needed a record the system had not fetched,
@@ -156,7 +171,7 @@ nivaranam/
 frontend/     the desk: React, TypeScript, Vite; built into web/static/
 ```
 
-Which package may import which is itself a test. 1046 tests, pyright clean, exact
+Which package may import which is itself a test. 1096 tests, pyright clean, exact
 version pins; the suite runs on every push against a real PostgreSQL, and fails
 if more than one test skipped — because the database tests skip themselves when
 there is no database, and a green tick over tests that never ran is worse than a

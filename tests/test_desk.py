@@ -26,6 +26,7 @@ from nivaranam.pipeline.worker import drain
 from nivaranam.store import artifacts
 from nivaranam.store.db import DbConnection
 from nivaranam.store.seed import seed_store
+from tests.conftest import DESK_NAME, sign_in_at_the_desk
 from nivaranam.web.api import create_app
 
 TENANT = "t-dev"
@@ -64,8 +65,16 @@ def system(db: DbConnection, db_url: str, tmp_path: Path):
 
 
 @pytest.fixture
-def client(system) -> TestClient:
-    return TestClient(create_app(system))
+def client(system, db: DbConnection) -> TestClient:
+    """Already signed in: these suites are about the desk, not its door.
+
+    Reviewer login (ADR-082) closed every route below except intake and
+    health. The door itself is tested in `test_login.py`, which builds its
+    clients without this fixture so it can arrive at them unauthenticated.
+    """
+    built = TestClient(create_app(system))
+    sign_in_at_the_desk(built, db, TENANT)
+    return built
 
 
 def a_ticket_waiting_for_a_person(client: TestClient, system, **fields: object) -> int:
@@ -103,7 +112,15 @@ def desk_sources() -> list[Path]:
 
 
 #: `/* ... */` and `{/* ... */}` blocks, and whole-line `//` comments.
-_COMMENT = re.compile(r"/\*.*?\*/|^[ \t]*//.*$", re.DOTALL | re.MULTILINE)
+#:
+#: `[^\n]*` and not `.*` in the second alternative, which is the whole reason
+#: this comment is here. `re.DOTALL` is needed by the first alternative so a
+#: block comment can span lines -- and it applies to the second one as well,
+#: where `.*` then runs greedily to the LAST line end in the file. Every grep
+#: over this output was therefore blind to everything after a file's first
+#: line comment, which is most of every file. Found by appending
+#: `window.localStorage` to `route.ts` and watching the guard pass.
+_COMMENT = re.compile(r"/\*.*?\*/|^[ \t]*//[^\n]*$", re.DOTALL | re.MULTILINE)
 
 
 def code_of(source: Path) -> str:
@@ -284,7 +301,7 @@ def test_an_amount_in_the_answer_body_is_refused_rather_than_ignored(
 
     response = client.post(
         f"/approvals/{decision_id}",
-        json={"approved": True, "reviewer": "nisha", "amount_paise": 999_999},
+        json={"approved": True, "amount_paise": 999_999},
     )
 
     assert response.status_code == 422, response.text
@@ -304,7 +321,7 @@ def test_an_answer_with_no_verdict_in_it_is_not_read_as_permission(
     a_ticket_waiting_for_a_person(client, system)
     decision_id = waiting_decision(client)
 
-    response = client.post(f"/approvals/{decision_id}", json={"reviewer": "nisha"})
+    response = client.post(f"/approvals/{decision_id}", json={"note": "spoke to them"})
 
     assert response.status_code == 422, response.text
     with db.cursor() as cur:
@@ -322,14 +339,16 @@ def test_a_person_can_clear_the_queue(client: TestClient, system, db: DbConnecti
 
     One request, which is the one the desk sends. The page used to post a form
     to a route of its own; that route is gone, so there is exactly one way an
-    answer reaches a row.
+    answer reaches a row. The name on that row is the signed-in account's
+    (ADR-082), not anything the body said, which is why it is asserted against
+    the fixture's account rather than against a string this test chose.
     """
     a_ticket_waiting_for_a_person(client, system)
     decision_id = waiting_decision(client)
 
     response = client.post(
         f"/approvals/{decision_id}",
-        json={"approved": True, "reviewer": "nisha", "note": "spoke to the courier"},
+        json={"approved": True, "note": "spoke to the courier"},
     )
     assert response.status_code == 200, response.text
 
@@ -341,33 +360,43 @@ def test_a_person_can_clear_the_queue(client: TestClient, system, db: DbConnecti
         )
         row = cur.fetchone()
     assert row is not None
-    assert (row["reviewer"], row["approved"]) == ("nisha", True)
+    assert (row["reviewer"], row["approved"]) == (DESK_NAME, True)
     assert row["note"] == "spoke to the courier"
 
     assert client.get("/approvals").json() == [], "the case is still in the queue"
 
 
 @pytest.mark.db
-def test_an_unnamed_reviewer_is_recorded_as_unnamed_not_as_blank(
+def test_an_answer_is_never_recorded_without_a_name_behind_it(
     client: TestClient, system, db: DbConnection
 ) -> None:
-    """The desk will not send a blank name, but nothing stops another caller.
+    """This used to be about `unnamed`, and there is no such row any longer.
 
-    An empty string in the `reviewer` column reads as a person with no name;
-    `unnamed` reads as what it is, which is an answer nobody signed.
+    The old version checked that a blank `reviewer` in the body became the
+    string `unnamed` rather than an empty column -- an answer nobody signed,
+    labelled as one. Reviewer login (ADR-082) removed the field the blank
+    arrived in: the name is copied off the signed-in account, whose
+    `display_name` the database itself refuses to leave blank. So what is
+    checked here is that the column now reads as a person and points at an
+    account, and `test_login.py` carries the refusal of a body that tries to
+    name its own reviewer.
     """
     a_ticket_waiting_for_a_person(client, system)
     decision_id = waiting_decision(client)
 
-    client.post(f"/approvals/{decision_id}", json={"approved": False, "reviewer": "   "})
+    answered = client.post(f"/approvals/{decision_id}", json={"approved": False})
+    assert answered.status_code == 200, answered.text
 
     with db.cursor() as cur:
         cur.execute(
-            "select reviewer from approval where tenant_id = %s and decision_id = %s",
+            "select reviewer, reviewer_id from approval where tenant_id = %s and decision_id = %s",
             (TENANT, decision_id),
         )
         row = cur.fetchone()
-    assert row is not None and row["reviewer"] == "unnamed"
+    assert row is not None
+    assert row["reviewer"].strip() == row["reviewer"]
+    assert row["reviewer"] != ""
+    assert row["reviewer_id"] is not None
 
 
 @pytest.mark.db
@@ -382,7 +411,7 @@ def test_answering_the_same_decision_twice_says_so_instead_of_crashing(
     a_ticket_waiting_for_a_person(client, system)
     decision_id = waiting_decision(client)
 
-    body = {"approved": False, "reviewer": "nisha"}
+    body = {"approved": False}
     first = client.post(f"/approvals/{decision_id}", json=body)
     second = client.post(f"/approvals/{decision_id}", json=body)
 
@@ -399,7 +428,7 @@ def test_answering_wakes_the_stage_that_was_waiting(
     a_ticket_waiting_for_a_person(client, system)
     decision_id = waiting_decision(client)
 
-    client.post(f"/approvals/{decision_id}", json={"approved": True, "reviewer": "nisha"})
+    client.post(f"/approvals/{decision_id}", json={"approved": True})
 
     with db.cursor() as cur:
         cur.execute(
@@ -686,3 +715,30 @@ def test_a_ticket_that_names_no_order_is_not_on_the_desk(
     assert client.get("/approvals").json() == [], (
         "a decision with no approve stage was offered to a reviewer anyway"
     )
+
+
+def test_the_dev_proxy_knows_every_path_the_client_sends_to() -> None:
+    """`npm run dev` has to reach the same API the built page does.
+
+    This drifted and nothing noticed: `/limits` and `/imports` were added to
+    `api.ts` when the desk became a client and not to `vite.config.ts`, so the
+    dev server had been serving a desk whose profile strip never loaded and
+    whose import page could not reach anything. CI builds the page and never
+    starts the dev server, so no run was ever going to fail. Reviewer login
+    would have added three more.
+
+    A grep rather than a parse: the alternative is running node to evaluate a
+    config, which is a lot of machinery for a list of eight strings.
+    """
+    client = (DESK_SOURCE / "api.ts").read_text()
+    config = (DESK_SOURCE.parent / "vite.config.ts").read_text()
+
+    asked = {match.split("/")[1] for match in re.findall(r'"(/[a-z]+)[/"]', code_of(Path(DESK_SOURCE / "api.ts")))}
+    assert asked, "found no request paths in api.ts"
+
+    proxied = set(re.findall(r'"/([a-z]+)"', config))
+    assert proxied, "found no proxy entries in vite.config.ts"
+
+    missing = asked - proxied
+    assert not missing, f"the client sends to {sorted(missing)} and the dev proxy does not forward it"
+    assert "send<" in client, "api.ts no longer looks like the client this reads"

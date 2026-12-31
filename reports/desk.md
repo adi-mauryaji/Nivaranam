@@ -102,6 +102,59 @@ and the shop's own line descriptions finally reach a person. jinja2 is gone;
 React escapes every string by construction, and the condition is now "the desk
 never asks for `dangerouslySetInnerHTML`", which a test greps for.
 
+## The door
+
+Until migration 0007 this desk asked for a name in a text box and told the
+reviewer, in as many words, that nothing checked it. That was honest and it
+was not enough: the approval row is the record of who released money the
+policy had refused to release by itself, and a name anybody can type is worth
+what a sticky note is worth.
+
+![Signing in](desk/login.png)
+
+Built as a sheet, like a case, because that is what this desk is made of — not
+a centred card on a gradient. Three details are deliberate:
+
+- **Its left edge is the plain rule**, not one of the three accents. Those mean
+  "refuses money", "asserted but unchecked" and "lets money move"; a door means
+  none of them.
+- **The button is ink, not green.** The filled green control is reserved for
+  the one that lets money move, and signing in does not. A door borrowing that
+  colour teaches the wrong thing about what green means here.
+- **The refusal says one thing for every way of failing.** A wrong password and
+  an address with no account get the same sentence, because a login form that
+  distinguishes them is a list of who works here, checkable from outside.
+
+The note at the bottom says where accounts come from — `nivaranam reviewer add`
+at a shell — and why there is no sign-up and no reset-by-email: this process
+has three outward channels and does not want a fourth.
+
+The profile strip is absent on this screen on purpose. It reports the money
+mode and the ceilings, which come from `GET /limits`, and that route now needs
+a session: an unauthenticated visitor learning that a store is in `live` mode
+and exactly what it pays without a person is reconnaissance for free.
+
+![Signing in, dark](desk/login-dark.png)
+
+Once in, the masthead carries the name and a way out, and the signing box is
+gone from the queue — along with the sentence under it that had to admit
+nothing was checked.
+
+![The queue, signed in as a named reviewer](desk/signed-in.png)
+
+The name on screen is not this page's belief about who is signed in. The
+answer route copies the signature off the session and returns it, and the
+notice repeats what came back — so "recorded as Priya Nair" is a report rather
+than an echo.
+
+**What the door does not do:** no roles (a reviewer has one power, so there is
+nothing for a role to describe), no lockout (it is a way to put a reviewer out
+of their own desk from outside — the throttle is scrypt at about six guesses a
+second, and a refused attempt writes an `event` row instead), and no `Secure`
+flag on the cookie, because there is no TLS. That last one is why `bootstrap`
+still refuses to bind anywhere but `127.0.0.1`: the refusal survived the login,
+and its reason changed from "no authentication" to "no encryption".
+
 ## Dark, and narrow
 
 Both are tokens, not a second stylesheet: nine custom properties change and
@@ -145,8 +198,18 @@ Three ways, and the limits of each are worth stating.
 - **The arithmetic, in `node --test`.** Paise to rupees is the one piece of
   arithmetic in the client, and Node 24 runs TypeScript and ships a test
   runner, so it is tested without adding a framework to test it with.
-- **The source, by grep.** The section order and the absence of
-  `dangerouslySetInnerHTML` are properties of the source that nothing in Python
-  can see. These checks do not prove what a browser draws — they fix what the
-  file says. The screenshots above are the other half, and they were taken by
+- **The source, by grep.** The section order, the absence of
+  `dangerouslySetInnerHTML`, and the fact that the desk writes nothing into the
+  browser's storage are properties of the source that nothing in Python can
+  see. These checks do not prove what a browser draws — they fix what the file
+  says. The screenshots above are the other half, and they were taken by
   driving a real Chrome against a real queue.
+
+  One correction worth recording, because it is the reason to distrust a green
+  grep: the comment-stripper these greps run on was compiled with `re.DOTALL`,
+  which the `//` alternative also picked up, so `//.*$` ran to the **last** line
+  end in the file. Every grep was blind to everything after a file's first line
+  comment — which is most of every file. It was found by appending
+  `window.localStorage` to `route.ts` and watching the new guard pass. Fixed to
+  `//[^\n]*$`, and the guards now prove they are reading something before they
+  assert that something is absent.

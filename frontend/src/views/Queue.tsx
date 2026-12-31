@@ -1,11 +1,12 @@
 /**
  * The queue, and the one thing a person does to it.
  *
- * A reviewer answers as themselves, so the name is asked for once at the top
- * rather than once per case -- one person is at this desk, and repeating the
- * field on every sheet invites them to leave it blank on the one that matters.
- * It is kept in `sessionStorage` so a reload does not ask again; nothing about
- * it is a login, and the page says so.
+ * A reviewer answers as themselves, and since reviewer login that is a fact
+ * rather than a hope: the name on the row is copied off the session by the
+ * server. The box that used to ask for it -- and the line under it admitting
+ * nothing checked it -- are both gone, along with the `sessionStorage` key
+ * that remembered it. The one thing left to say about the signature is said
+ * once, by the sign-in screen.
  *
  * An answered case leaves the list rather than the page reloading. The old
  * server-rendered desk did a POST-redirect-GET so a refresh could not
@@ -18,50 +19,46 @@ import { useCallback, useEffect, useState } from "react"
 import { ApiError, api, type Case } from "../api.ts"
 import { CaseSheet } from "./CaseSheet.tsx"
 
-const REVIEWER_KEY = "nivaranam.reviewer"
-
 /** How long an answered sheet takes to fade. Matches `.sheet[data-answered]`. */
 const LEAVING_MS = 240
 
 type Notice = { text: string; bad: boolean }
 
-export function Queue() {
+export function Queue({ onSignedOut }: { onSignedOut: () => void }) {
   const [cases, setCases] = useState<Case[] | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState<number | null>(null)
   const [leaving, setLeaving] = useState<number | null>(null)
-  const [reviewer, setReviewer] = useState(
-    () => window.sessionStorage.getItem(REVIEWER_KEY) ?? "",
-  )
 
   const load = useCallback(async () => {
     try {
       setCases(await api.approvals())
       setFailure(null)
     } catch (error) {
+      // A 12-hour session can run out between two cases. Dropping to the
+      // login screen is the honest answer; "the queue could not be read"
+      // would send a reviewer looking for a fault in the worker.
+      if (error instanceof ApiError && error.status === 401) {
+        onSignedOut()
+        return
+      }
       setFailure(error instanceof ApiError ? error.message : String(error))
     }
-  }, [])
+  }, [onSignedOut])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  function remember(name: string) {
-    setReviewer(name)
-    window.sessionStorage.setItem(REVIEWER_KEY, name)
-  }
-
   async function answer(waiting: Case, approved: boolean, note: string) {
-    const name = reviewer.trim()
-    if (name === "") return
-
     setBusy(waiting.decision_id)
     try {
-      await api.answer(waiting.decision_id, approved, name, note)
+      const recorded = await api.answer(waiting.decision_id, approved, note)
       setNotice({
-        text: `${approved ? "Approved" : "Refused"} ticket ${waiting.ticket_id}, recorded as ${name}. The worker was woken and will look again.`,
+        // The name comes back from the server rather than being echoed from
+        // this page, so what the notice claims was written is what was.
+        text: `${approved ? "Approved" : "Refused"} ticket ${waiting.ticket_id}, recorded as ${recorded.reviewer}. The worker was woken and will look again.`,
         bad: false,
       })
       setLeaving(waiting.decision_id)
@@ -75,6 +72,10 @@ export function Queue() {
       // 409 means somebody else answered it while this page was open. Two
       // reviewers at once is ordinary, so the page reloads rather than
       // arguing: the case is gone because it has been dealt with.
+      if (error instanceof ApiError && error.status === 401) {
+        onSignedOut()
+        return
+      }
       const message = error instanceof ApiError ? error.message : String(error)
       setNotice({ text: message, bad: true })
       if (error instanceof ApiError && error.status === 409) void load()
@@ -119,32 +120,6 @@ export function Queue() {
         </p>
       </div>
 
-      {cases.length > 0 && (
-        <div className="signing">
-          <label htmlFor="reviewer">
-            Answering as
-            <input
-              id="reviewer"
-              type="text"
-              value={reviewer}
-              placeholder="your name"
-              autoComplete="off"
-              onChange={(event) => remember(event.target.value)}
-            />
-          </label>
-          {/* The buttons below are disabled until this is filled in, and a
-              disabled control with no explanation reads as a broken page. It
-              is not a login -- nothing checks it -- it is the name that goes
-              on the row, which is the whole of what an approval record is
-              worth when somebody asks later who said yes. */}
-          <p>
-            {reviewer.trim() === ""
-              ? "Needed before you can answer. It is written on the approval, not checked against anything."
-              : "This name is written on every approval you record."}
-          </p>
-        </div>
-      )}
-
       {notice !== null && (
         <p className={notice.bad ? "notice bad" : "notice"} role="status">
           {notice.text}
@@ -165,7 +140,6 @@ export function Queue() {
           <CaseSheet
             key={waiting.decision_id}
             waiting={waiting}
-            reviewer={reviewer}
             // Still disabled while the sheet fades: the request has already
             // been answered, and a second click in that window would come
             // back a 409 about a case the reviewer can see has gone.

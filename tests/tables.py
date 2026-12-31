@@ -28,6 +28,14 @@ TABLES: list[str] = [
     "refund_line",
     "refund",
     "approval",
+    # Accounts and their sessions (migration 0007). `cascade` below would
+    # reach these anyway, through `tenant` -- which is the reason to name
+    # them: a reader of this list would otherwise conclude that accounts
+    # survive a test, and the day `reviewer` stops referencing `tenant` the
+    # wipe would stop happening with nothing to say so. `restart identity` is
+    # what lets a test assert on a reviewer id at all.
+    "reviewer_session",
+    "reviewer",
     "decision",
     "assessment",
     "case_file",

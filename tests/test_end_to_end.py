@@ -25,6 +25,8 @@ from nivaranam.store import artifacts
 from nivaranam.store import tickets as queue
 from nivaranam.store.db import DbConnection
 from nivaranam.store.seed import seed_store
+from nivaranam.store import reviewers
+from tests.conftest import DESK_NAME, sign_in_at_the_desk
 from nivaranam.web.api import create_app
 
 TENANT = "t-dev"
@@ -62,8 +64,16 @@ def system(db: DbConnection, db_url: str, tmp_path: Path):
 
 
 @pytest.fixture
-def client(system) -> TestClient:
-    return TestClient(create_app(system))
+def client(system, db: DbConnection) -> TestClient:
+    """Already signed in: these suites are about the desk, not its door.
+
+    Reviewer login (ADR-082) closed every route below except intake and
+    health. The door itself is tested in `test_login.py`, which builds its
+    clients without this fixture so it can arrive at them unauthenticated.
+    """
+    built = TestClient(create_app(system))
+    sign_in_at_the_desk(built, db, TENANT)
+    return built
 
 
 def post(client: TestClient, **fields: object) -> int:
@@ -213,7 +223,7 @@ def test_an_expensive_claim_waits_for_a_person_and_pays_only_once_approved(
 
     answered = client.post(
         f"/approvals/{waiting[0]['decision_id']}",
-        json={"approved": True, "reviewer": "adi", "note": "courier lost it"},
+        json={"approved": True, "note": "courier lost it"},
     )
     assert answered.status_code == 200, answered.text
 
@@ -248,7 +258,7 @@ def test_a_refused_approval_pays_nothing_and_still_answers_the_customer(
     drain(system.settings.database_url, system.deps, TENANT)
 
     decision_id = client.get("/approvals").json()[0]["decision_id"]
-    client.post(f"/approvals/{decision_id}", json={"approved": False, "reviewer": "adi"})
+    client.post(f"/approvals/{decision_id}", json={"approved": False})
 
     drain(system.settings.database_url, system.deps, TENANT)
 
@@ -424,9 +434,18 @@ def test_health_reports_every_adapter_and_masks_the_password(client: TestClient)
 
 @pytest.mark.db
 def test_a_second_reviewer_answering_the_same_decision_is_refused(
-    client: TestClient, system
+    client: TestClient, system, db: DbConnection
 ) -> None:
-    """Two people clicking at once must not decide whether money moves."""
+    """Two people clicking at once must not decide whether money moves.
+
+    Two accounts and two signed-in clients, which is what the name of this
+    test has always claimed and what it could not do before reviewer login
+    (ADR-082) -- it used to be one client sending two different strings in
+    the body, so it proved the unique constraint and nothing about people.
+    The second answer is the opposite verdict on purpose: if last-one-wins
+    were ever reintroduced, this is the case where it pays out a refund the
+    second reviewer refused.
+    """
     post(
         client,
         customer_ref="cust-manoj",
@@ -436,11 +455,34 @@ def test_a_second_reviewer_answering_the_same_decision_is_refused(
     drain(system.settings.database_url, system.deps, TENANT)
     decision_id = client.get("/approvals").json()[0]["decision_id"]
 
-    first = client.post(f"/approvals/{decision_id}", json={"approved": True, "reviewer": "a"})
-    second = client.post(f"/approvals/{decision_id}", json={"approved": False, "reviewer": "b"})
+    reviewers.add(
+        db, TENANT, email="second@test.example", display_name="Second Reviewer", password="also long enough"
+    )
+    db.commit()
+    other = TestClient(create_app(system))
+    assert (
+        other.post(
+            "/login", json={"email": "second@test.example", "password": "also long enough"}
+        ).status_code
+        == 200
+    )
+
+    first = client.post(f"/approvals/{decision_id}", json={"approved": True})
+    second = other.post(f"/approvals/{decision_id}", json={"approved": False})
 
     assert first.status_code == 200
     assert second.status_code == 409
+
+    # And the one that was recorded is the first reviewer's, not the second's.
+    with db.cursor() as cur:
+        cur.execute(
+            "select approved, reviewer from approval where tenant_id = %s and decision_id = %s",
+            (TENANT, decision_id),
+        )
+        row = cur.fetchone()
+    assert row is not None
+    assert row["approved"] is True
+    assert row["reviewer"] == DESK_NAME
 
 
 @pytest.mark.db

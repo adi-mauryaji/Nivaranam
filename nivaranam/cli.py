@@ -11,6 +11,7 @@ actually configured to do?" has one answer rather than four.
 """
 
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -28,6 +29,14 @@ from nivaranam.store.db import connection
 from nivaranam.store.import_csv import RefusedToImport, import_files
 from nivaranam.store.migrate import MigrationDrift, apply_pending, applied
 from nivaranam.store.rebuild import rebuild
+from nivaranam.store.reviewers import (
+    RefusedToAdd,
+    add,
+    disable,
+    enable,
+    everyone,
+    set_password,
+)
 from nivaranam.policy.types import PolicyLimits
 from nivaranam.store.seed import SETS, RefusedToSeed, TicketSet, seed
 from nivaranam.store.stores import MONEY_MODES, RefusedToRegister, register
@@ -410,6 +419,18 @@ def cmd_check(args: argparse.Namespace) -> int:
             else "rate limit      none"
         )
         print(f"bind            {settings.bind}")
+        # A desk nobody can sign in to is a configuration fact, and this is
+        # the command whose job is to report those. Counted here rather than
+        # in the block above because it is per-store, and the store is only
+        # known once the system has resolved.
+        with connection(url) as conn:
+            people = [person for person in everyone(conn, settings.tenant_id) if not person.disabled]
+        print(
+            f"reviewers       {len(people)} account(s) for {settings.tenant_id}"
+            if people
+            else f"reviewers       none for {settings.tenant_id} -- nobody can sign in to the desk; "
+            f"`nivaranam reviewer add <email>`"
+        )
         # Asked once and kept. With a provider configured this makes a network
         # request, and asking twice -- once to print, once to decide the exit
         # code -- would double the provider calls of every `check`.
@@ -692,6 +713,113 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_password(prompt: str) -> str:
+    """A password from the terminal, or from a pipe when there is no terminal.
+
+    **Never a command-line flag.** An argument is in the shell history, in
+    `ps` for as long as the process runs, and in any shell transcript -- and
+    this is a password for a page that releases refunds. `getpass` does not
+    echo it; when stdin is not a terminal (a script, or CI) the value is read
+    from the pipe, which keeps it out of the argument list either way.
+    """
+    if sys.stdin.isatty():
+        return getpass.getpass(prompt)
+    # Exactly one line, so a here-doc or `echo ... |` works and a trailing
+    # newline is not part of the password.
+    return sys.stdin.readline().rstrip("\n")
+
+
+def cmd_reviewer(args: argparse.Namespace) -> int:
+    """Accounts for the desk. The signature on an approval is one of these.
+
+    Five actions and no sixth: there is no "promote", because a reviewer has
+    exactly one power, and no "delete", because every approval a person signed
+    has to keep naming somebody -- `disable` is what takes them off the desk,
+    and it ends the sessions they already had. `enable` exists because the
+    alternative to it is SQL by hand, and nothing about taking somebody off
+    the desk says they are never coming back to it.
+    """
+    tenant_id = args.tenant or resolve().tenant_id
+
+    # `list` is the only action that works without one, so argparse takes the
+    # address as optional and this is where the other three insist on it.
+    if args.action != "list" and not args.email.strip():
+        print(f"refused: `nivaranam reviewer {args.action}` needs an email", file=sys.stderr)
+        return 1
+
+    with connection(database_url()) as conn:
+        if args.action == "list":
+            people = everyone(conn, tenant_id)
+            if not people:
+                print(f"no accounts at {tenant_id}")
+                print("make one:  nivaranam reviewer add <email>")
+                return 0
+            width = max(len(person.email) for person in people)
+            for person in people:
+                state = "disabled" if person.disabled else "active"
+                print(f"{person.email:<{width}}  {state:<8}  {person.display_name}")
+            return 0
+
+        if args.action == "add":
+            name = args.name or args.email.strip()
+            password = _read_password(f"password for {args.email}: ")
+            if sys.stdin.isatty() and password != _read_password("again: "):
+                print("refused: the two entries did not match", file=sys.stderr)
+                return 1
+            try:
+                person = add(
+                    conn, tenant_id, email=args.email, display_name=name, password=password
+                )
+            except RefusedToAdd as exc:
+                print(f"refused: {exc}", file=sys.stderr)
+                return 1
+            conn.commit()
+            print(f"account        {person.email}")
+            print(f"signs as       {person.display_name}")
+            print(f"store          {tenant_id}")
+            return 0
+
+        if args.action == "passwd":
+            password = _read_password(f"new password for {args.email}: ")
+            if sys.stdin.isatty() and password != _read_password("again: "):
+                print("refused: the two entries did not match", file=sys.stderr)
+                return 1
+            try:
+                changed = set_password(conn, tenant_id, email=args.email, password=password)
+            except RefusedToAdd as exc:
+                print(f"refused: {exc}", file=sys.stderr)
+                return 1
+            if not changed:
+                print(f"refused: no account for {args.email} at {tenant_id}", file=sys.stderr)
+                return 1
+            conn.commit()
+            print(f"password changed for {args.email}")
+            print("every session it had open was ended")
+            return 0
+
+        if args.action == "enable":
+            if not enable(conn, tenant_id, email=args.email):
+                print(
+                    f"refused: no disabled account for {args.email} at {tenant_id}",
+                    file=sys.stderr,
+                )
+                return 1
+            conn.commit()
+            print(f"enabled        {args.email}")
+            print("they can sign in again; the sessions revoked earlier stay revoked")
+            return 0
+
+        if not disable(conn, tenant_id, email=args.email):
+            print(
+                f"refused: no active account for {args.email} at {tenant_id}", file=sys.stderr
+            )
+            return 1
+        conn.commit()
+        print(f"disabled       {args.email}")
+        print("sessions ended; the approvals they signed still name them")
+        return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nivaranam")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -834,6 +962,19 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "mcp", help="run the read-only MCP server on stdin/stdout"
     ).set_defaults(func=cmd_mcp)
+
+    reviewer_parser = sub.add_parser(
+        "reviewer", help="accounts for the desk (the name on an approval)"
+    )
+    reviewer_parser.add_argument(
+        "action", choices=("add", "list", "passwd", "disable", "enable"), help="what to do"
+    )
+    reviewer_parser.add_argument(
+        "email", nargs="?", default="", help="the account; not needed for `list`"
+    )
+    reviewer_parser.add_argument("--name", help="what goes on the approval; defaults to the email")
+    reviewer_parser.add_argument("--tenant", help="store id; defaults to the resolved one")
+    reviewer_parser.set_defaults(func=cmd_reviewer)
 
     serve_parser = sub.add_parser("serve", help="run the HTTP API")
     serve_parser.add_argument("--port", type=int, default=8000)

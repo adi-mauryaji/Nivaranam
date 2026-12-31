@@ -273,7 +273,12 @@ def test_a_hostile_investigator_is_refused_against_a_sandbox_too() -> None:
 
 
 def test_the_free_profile_may_not_listen_on_another_address() -> None:
-    """The approval page releases refunds and this phase has no login."""
+    """The approval page releases refunds and this process has no TLS.
+
+    There is a login (ADR-082); the refusal survived it, because what is
+    missing on a public address is now encryption rather than authentication,
+    and a password crossing a network in the clear is worse than none.
+    """
     with pytest.raises(StartupRefused, match="127.0.0.1"):
         refuse_bad_combinations(settings(bind="0.0.0.0"))
 

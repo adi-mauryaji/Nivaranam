@@ -76,6 +76,9 @@ profiles.local.toml
 !/reports/desk/dark.png
 !/reports/desk/narrow.png
 !/reports/desk/import.png
+!/reports/desk/login.png
+!/reports/desk/login-dark.png
+!/reports/desk/signed-in.png
 
 # M13's harness, and the measurement when it exists. The queue it measures is
 # the 30 development tickets, so there is nothing here from anybody's store.
