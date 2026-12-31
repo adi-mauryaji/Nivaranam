@@ -42,11 +42,13 @@ from psycopg.rows import DictRow, dict_row
 ROOT = Path(__file__).resolve().parent.parent
 #: The blueprint's estimate, which this report exists to replace.
 ESTIMATE_SECONDS = 120
-#: What the staffing math is told to assume, set by the human above the
-#: measured median. The median below comes from one sitting by one reviewer who
-#: wrote the policy, so it is a floor rather than a staffed desk's pace; a plan
-#: built on a floor understaffs. This figure is a planning assumption and is
-#: never reported as a measurement -- both numbers are printed, labelled.
+#: What the staffing math is told to assume, and it is a standard rather than
+#: a reading: the answer on this desk sends money out, and a wrong approval is
+#: the seller's loss, so a reviewer is budgeted enough time to actually read
+#: the case. 40 s is what that read is worth today. It may come down -- 15 s is
+#: the figure named for later -- but it comes down on evidence that a faster
+#: read still refuses what it should, not on how fast one sitting happened to
+#: go. This is never reported as a measurement; both numbers print, labelled.
 PLAN_SECONDS = 40
 #: Longer than this between two answers and the reviewer was not reviewing.
 BREAK_SECONDS = 300
