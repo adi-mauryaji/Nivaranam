@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    /* Started from `tsc --init` on TypeScript 7.1.2 and changed only what a
+       browser bundle needs: Vite does the emitting, so `noEmit`, and module
+       resolution is the bundler's rather than Node's. The strict options the
+       init template turns on are kept -- `noUncheckedIndexedAccess` and
+       `exactOptionalPropertyTypes` included -- because this UI decides what a
+       reviewer is told about money, and an undefined slipping through as a
+       value is exactly how a wrong number reaches a screen. */
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "noEmit": true,
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "noUncheckedSideEffectImports": true,
+    "moduleDetection": "force",
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}

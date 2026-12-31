@@ -76,3 +76,12 @@ profiles.local.toml
 # Playwright MCP writes screenshots and a browser profile here when the
 # visual loop runs. Build output of a review, not of the project.
 .playwright-mcp/
+
+# The React desk. Source is tracked; what npm and Vite produce is not.
+#
+# `nivaranam/web/static/` is Vite's build output, written into the package so
+# one FastAPI process serves the API and the UI from one port. It is build
+# output all the same, so a fresh clone has to run the build before `nivaranam
+# serve` has a UI to serve -- README says so.
+frontend/node_modules/
+nivaranam/web/static/
