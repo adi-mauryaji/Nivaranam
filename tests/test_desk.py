@@ -427,3 +427,92 @@ def test_the_port_a_seller_opens_lands_on_the_desk(client: TestClient) -> None:
     response = client.get("/", follow_redirects=False)
     assert response.status_code == 307
     assert response.headers["location"] == "/desk"
+
+
+# --- one case, two doors ------------------------------------------------------
+#
+# `GET /approvals` and the desk now build from the same `_waiting_detail`.
+# These are the tests that keep them from drifting apart again: the route has
+# to carry enough for a reviewer to answer from, and the figures it serves
+# have to be the figures the page shows.
+
+
+@pytest.mark.db
+def test_the_approvals_route_carries_the_records_not_just_a_reason_code(
+    client: TestClient, system
+) -> None:
+    """A queue of reason codes is not something a person can answer from.
+
+    The desk is a client of this route. If it serves only `reason` and a list
+    of finding codes, every client has to go and fetch the order, the lines
+    and the message for itself -- and each one gets to decide differently what
+    "the records" means.
+    """
+    ticket_id = a_ticket_waiting_for_a_person(client, system)
+    case = client.get("/approvals").json()[0]
+
+    assert case["ticket_id"] == ticket_id
+    assert case["order_ref"] == "ORD-3002"
+    assert case["order"] is not None, "the order the decision was made on"
+    assert case["lines"], "the lines, so a claimed line can be pointed at"
+    assert case["captured_paise"] > 0
+    assert case["shipment_events"], "what the courier logged"
+    assert "nothing arrived" in case["body"], "the customer's own words"
+    assert case["subject"] == "parcel never came"
+    assert case["summary"], "the model's summary, which the page marks unverified"
+
+
+@pytest.mark.db
+def test_the_route_keeps_the_fields_its_older_callers_read(
+    client: TestClient, system
+) -> None:
+    """Adding to a published shape is safe; moving what was there is not."""
+    a_ticket_waiting_for_a_person(client, system)
+    case = client.get("/approvals").json()[0]
+
+    assert set(case) >= {
+        "decision_id",
+        "ticket_id",
+        "customer_ref",
+        "order_ref",
+        "amount_paise",
+        "reason",
+        "waiting_because",
+        "findings",
+        "line_item_ids",
+    }
+    assert case["waiting_because"] == [f["code"] for f in case["findings"]]
+
+
+@pytest.mark.db
+def test_money_is_whole_paise_everywhere_the_route_reports_it(
+    client: TestClient, system
+) -> None:
+    """The API's job is the integer; rounding it is the client's.
+
+    A float rupee value that could travel back into a calculation is the bug
+    the whole paise discipline exists to prevent, so the route must not be the
+    place one is invented.
+    """
+    a_ticket_waiting_for_a_person(client, system)
+    case = client.get("/approvals").json()[0]
+
+    assert isinstance(case["captured_paise"], int)
+    assert isinstance(case["amount_paise"], int)
+    assert isinstance(case["proposed_amount_paise"], int)
+    assert all(isinstance(line["amount_paise"], int) for line in case["lines"])
+    assert not any(key.endswith("_rupees") for key in case), (
+        "formatted money belongs to whoever is drawing the screen"
+    )
+
+
+@pytest.mark.db
+def test_the_page_and_the_route_report_the_same_amount(
+    client: TestClient, system
+) -> None:
+    """Same case, same arithmetic, whichever door it comes through."""
+    a_ticket_waiting_for_a_person(client, system)
+    case = client.get("/approvals").json()[0]
+    page = client.get("/desk").text
+
+    assert rupees(case["captured_paise"]) in page

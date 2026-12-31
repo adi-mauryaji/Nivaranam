@@ -175,19 +175,25 @@ def _record_answer(
     return recorded
 
 
-def _waiting_cases(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
-    """Everything the desk shows, with the store's records read first.
+def _waiting_detail(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
+    """Every waiting case, with the records it was decided on, in raw units.
 
     One query for the queue, then the case file and assessment per ticket.
     The case file is what `gather` actually saw, not a fresh read: a reviewer
     must be shown the records the decision was made on, or they are answering
     a different question than the one the policy asked.
+
+    Amounts here are whole paise and moments are as the case file stored them.
+    Nothing is formatted, because this is what both doors onto the queue
+    return -- `GET /approvals` and the desk -- and the one place two doors
+    could disagree about a case is the place where one of them rounds it.
+    `store/approvals.py` already made "who is waiting" a single answer; this
+    does the same for "what is the case".
     """
     tenant = system.settings.tenant_id
-    queued = waiting_for_a_person(conn, tenant)
 
     cases: list[dict[str, Any]] = []
-    for row in queued:
+    for row in waiting_for_a_person(conn, tenant):
         ticket_id = row.ticket_id
         # Through `get_ticket` rather than off the row: there is no `subject`
         # column -- it is the body's first paragraph, and `store/tickets.py` is
@@ -198,20 +204,6 @@ def _waiting_cases(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
         assessment = artifacts.load_assessment(conn, tenant, ticket_id)
         order = records.get("order") or None
 
-        lines = [
-            {
-                "line_id": str(line.get("line_id", "")),
-                "description": str(line.get("description", "")),
-                "rupees": rupees(line.get("amount_paise")),
-            }
-            for line in (order or {}).get("lines", [])
-        ]
-        captured = sum(
-            int(payment.get("amount_paise", 0))
-            for payment in (order or {}).get("payments", [])
-            if payment.get("captured")
-        )
-
         cases.append(
             {
                 "decision_id": row.decision_id,
@@ -221,28 +213,65 @@ def _waiting_cases(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
                 "subject": "" if ticket is None else ticket.subject,
                 "body": "" if ticket is None else ticket.body,
                 "order": order,
-                "lines": lines,
-                "captured_rupees": rupees(captured),
-                "external_refunded_rupees": (
-                    rupees((order or {}).get("external_refunded_paise") or 0)
-                    if (order or {}).get("external_refunded_paise")
-                    else ""
+                "lines": [
+                    {
+                        "line_id": str(line.get("line_id", "")),
+                        "description": str(line.get("description", "")),
+                        "amount_paise": int(line.get("amount_paise", 0)),
+                    }
+                    for line in (order or {}).get("lines", [])
+                ],
+                "captured_paise": sum(
+                    int(payment.get("amount_paise", 0))
+                    for payment in (order or {}).get("payments", [])
+                    if payment.get("captured")
+                ),
+                "external_refunded_paise": int(
+                    (order or {}).get("external_refunded_paise") or 0
                 ),
                 "shipment_events": records.get("shipment_events") or [],
                 "records_unavailable": bool(records.get("records_unavailable")),
                 "findings": row.findings,
                 "reason": row.reason,
                 "line_item_ids": row.line_item_ids,
-                # Zero on a `human` decision (H5), so it is only shown when the
-                # policy did propose a figure.
-                "proposed_rupees": (
-                    rupees(row.proposed_amount_paise) if row.proposed_amount_paise else ""
-                ),
+                # Zero on a `human` decision (H5), so a reader can tell "the
+                # policy proposed nothing" from "the policy proposed nothing
+                # yet".
+                "proposed_amount_paise": row.proposed_amount_paise,
                 "summary": None if assessment is None else assessment.summary,
                 "model_id": None if assessment is None else assessment.model_id,
             }
         )
     return cases
+
+
+def _waiting_cases(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
+    """`_waiting_detail` with the money written the way a page shows it.
+
+    The only thing this layer adds is formatting, and it adds it on top rather
+    than inside, so the figures the API serves and the figures a reviewer sees
+    come from the same arithmetic.
+    """
+    return [
+        {
+            **case,
+            "captured_rupees": rupees(case["captured_paise"]),
+            "external_refunded_rupees": (
+                rupees(case["external_refunded_paise"])
+                if case["external_refunded_paise"]
+                else ""
+            ),
+            "proposed_rupees": (
+                rupees(case["proposed_amount_paise"])
+                if case["proposed_amount_paise"]
+                else ""
+            ),
+            "lines": [
+                {**line, "rupees": rupees(line["amount_paise"])} for line in case["lines"]
+            ],
+        }
+        for case in _waiting_detail(conn, system)
+    ]
 
 
 def create_app(system: Any) -> FastAPI:
@@ -387,22 +416,23 @@ def create_app(system: Any) -> FastAPI:
 
     @app.get("/approvals")
     def approvals(conn: Db, system: Sys) -> list[dict[str, Any]]:
-        """Tickets waiting for a person, with the reason each one is waiting."""
+        """Tickets waiting for a person, with the case each one is waiting on.
+
+        This carries the records too -- the order, its lines, what the courier
+        logged, the customer's own message and the model's summary -- because
+        the desk is a client of this route and a reviewer cannot answer from a
+        reason code. The two fields below `amount_paise` are kept as they
+        were: callers that only wanted the codes still read `waiting_because`.
+        """
         return [
             {
-                "decision_id": row.decision_id,
-                "ticket_id": row.ticket_id,
-                "customer_ref": row.customer_ref,
-                "order_ref": row.order_ref,
-                # What they are being asked about. `amount_paise` is zero on a
-                # `human` decision (H5) and could not be shown here.
-                "amount_paise": row.proposed_amount_paise,
-                "reason": row.reason,
-                "waiting_because": [f["code"] for f in row.findings],
-                "findings": row.findings,
-                "line_item_ids": row.line_item_ids,
+                **case,
+                # What they are being asked about. Zero on a `human` decision
+                # (H5), which is why the policy's proposal is its own field.
+                "amount_paise": case["proposed_amount_paise"],
+                "waiting_because": [f["code"] for f in case["findings"]],
             }
-            for row in waiting_for_a_person(conn, system.settings.tenant_id)
+            for case in _waiting_detail(conn, system)
         ]
 
     @app.post("/approvals/{decision_id}")
