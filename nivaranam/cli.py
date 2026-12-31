@@ -20,6 +20,7 @@ from pathlib import Path
 from nivaranam import settle
 from nivaranam.bootstrap import build, resolve
 from nivaranam.evaluate import TicketResult, run as run_evaluation
+from nivaranam.mcp_door import READ_ONLY_TOOLS, build_server
 from nivaranam.pipeline.worker import Worker, drain
 from nivaranam.ports.errors import PortError
 from nivaranam.store import audit
@@ -621,6 +622,29 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    """Run Phase 4's read-only MCP server on stdin and stdout.
+
+    **Nothing may be printed to stdout here.** The stdio transport *is*
+    stdout: a single stray line of ours would arrive at the client as a
+    malformed JSON-RPC message. The one line this command writes goes to
+    stderr, where MCP clients collect logs, and `nivaranam check` remains the
+    place to look at a configuration with your eyes.
+    """
+    import anyio
+
+    system = build()
+    settings = system.settings
+    print(
+        f"nivaranam mcp: read-only, {', '.join(READ_ONLY_TOOLS)} "
+        f"(profile {settings.profile}, money_mode {settings.money_mode.value}, "
+        f"tenant {settings.tenant_id})",
+        file=sys.stderr,
+    )
+    anyio.run(build_server(system).run_stdio_async)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nivaranam")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -729,6 +753,10 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_parser.add_argument("--limit", type=int, default=0, help="first N tickets only")
     evaluate_parser.add_argument("--out", default=None, help="write the full report as JSON")
     evaluate_parser.set_defaults(func=cmd_evaluate)
+
+    sub.add_parser(
+        "mcp", help="run the read-only MCP server on stdin/stdout"
+    ).set_defaults(func=cmd_mcp)
 
     serve_parser = sub.add_parser("serve", help="run the HTTP API")
     serve_parser.add_argument("--port", type=int, default=8000)

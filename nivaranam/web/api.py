@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nivaranam.store import artifacts
 from nivaranam.store import tickets as queue
+from nivaranam.store.approvals import waiting_for_a_person
 from nivaranam.store.db import DbConnection, connection
 from nivaranam.store.import_csv import SHAPES, RefusedToImport, import_text
 from nivaranam.store.tickets import Stage, StageStatus
@@ -183,25 +184,11 @@ def _waiting_cases(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
     a different question than the one the policy asked.
     """
     tenant = system.settings.tenant_id
-    with conn.cursor() as cur:
-        cur.execute(
-            "select d.id as decision_id, d.ticket_id, d.proposed_amount_paise, d.reason, "
-            "       d.findings, d.line_item_ids, t.customer_ref, t.order_ref "
-            "from decision d "
-            "join ticket t on t.tenant_id = d.tenant_id and t.id = d.ticket_id "
-            "join ticket_stage s on s.tenant_id = d.tenant_id and s.ticket_id = d.ticket_id "
-            "     and s.stage = 'approve' "
-            "left join approval a on a.tenant_id = d.tenant_id and a.decision_id = d.id "
-            "where d.tenant_id = %s and d.outcome = 'human' and a.id is null "
-            "  and s.status = 'pending' "
-            "order by t.created_at",
-            (tenant,),
-        )
-        queued = cur.fetchall()
+    queued = waiting_for_a_person(conn, tenant)
 
     cases: list[dict[str, Any]] = []
     for row in queued:
-        ticket_id = int(row["ticket_id"])
+        ticket_id = row.ticket_id
         # Through `get_ticket` rather than off the row: there is no `subject`
         # column -- it is the body's first paragraph, and `store/tickets.py` is
         # the one place that knows it. A second splitter here would be a second
@@ -227,10 +214,10 @@ def _waiting_cases(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
 
         cases.append(
             {
-                "decision_id": int(row["decision_id"]),
+                "decision_id": row.decision_id,
                 "ticket_id": ticket_id,
-                "customer_ref": row["customer_ref"],
-                "order_ref": row["order_ref"],
+                "customer_ref": row.customer_ref,
+                "order_ref": row.order_ref,
                 "subject": "" if ticket is None else ticket.subject,
                 "body": "" if ticket is None else ticket.body,
                 "order": order,
@@ -243,13 +230,13 @@ def _waiting_cases(conn: DbConnection, system: Any) -> list[dict[str, Any]]:
                 ),
                 "shipment_events": records.get("shipment_events") or [],
                 "records_unavailable": bool(records.get("records_unavailable")),
-                "findings": row["findings"] or [],
-                "reason": row["reason"],
-                "line_item_ids": list(row["line_item_ids"]),
+                "findings": row.findings,
+                "reason": row.reason,
+                "line_item_ids": row.line_item_ids,
                 # Zero on a `human` decision (H5), so it is only shown when the
                 # policy did propose a figure.
                 "proposed_rupees": (
-                    rupees(row["proposed_amount_paise"]) if row["proposed_amount_paise"] else ""
+                    rupees(row.proposed_amount_paise) if row.proposed_amount_paise else ""
                 ),
                 "summary": None if assessment is None else assessment.summary,
                 "model_id": None if assessment is None else assessment.model_id,
@@ -401,38 +388,21 @@ def create_app(system: Any) -> FastAPI:
     @app.get("/approvals")
     def approvals(conn: Db, system: Sys) -> list[dict[str, Any]]:
         """Tickets waiting for a person, with the reason each one is waiting."""
-        tenant = system.settings.tenant_id
-        with conn.cursor() as cur:
-            cur.execute(
-                "select d.id as decision_id, d.ticket_id, d.proposed_amount_paise, d.reason, "
-                "       d.findings, d.line_item_ids, t.customer_ref, t.order_ref, t.body "
-                "from decision d "
-                "join ticket t on t.tenant_id = d.tenant_id and t.id = d.ticket_id "
-                "join ticket_stage s on s.tenant_id = d.tenant_id and s.ticket_id = d.ticket_id "
-                "     and s.stage = 'approve' "
-                "left join approval a on a.tenant_id = d.tenant_id and a.decision_id = d.id "
-                "where d.tenant_id = %s and d.outcome = 'human' and a.id is null "
-                "  and s.status = 'pending' "
-                "order by t.created_at",
-                (tenant,),
-            )
-            rows = cur.fetchall()
-
         return [
             {
-                "decision_id": int(row["decision_id"]),
-                "ticket_id": int(row["ticket_id"]),
-                "customer_ref": row["customer_ref"],
-                "order_ref": row["order_ref"],
+                "decision_id": row.decision_id,
+                "ticket_id": row.ticket_id,
+                "customer_ref": row.customer_ref,
+                "order_ref": row.order_ref,
                 # What they are being asked about. `amount_paise` is zero on a
                 # `human` decision (H5) and could not be shown here.
-                "amount_paise": int(row["proposed_amount_paise"]),
-                "reason": row["reason"],
-                "waiting_because": [f["code"] for f in (row["findings"] or [])],
-                "findings": row["findings"],
-                "line_item_ids": list(row["line_item_ids"]),
+                "amount_paise": row.proposed_amount_paise,
+                "reason": row.reason,
+                "waiting_because": [f["code"] for f in row.findings],
+                "findings": row.findings,
+                "line_item_ids": row.line_item_ids,
             }
-            for row in rows
+            for row in waiting_for_a_person(conn, system.settings.tenant_id)
         ]
 
     @app.post("/approvals/{decision_id}")

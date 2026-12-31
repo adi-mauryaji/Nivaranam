@@ -54,6 +54,21 @@ ALLOWED: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"pipeline", "store", "ports"}),
         frozenset({"fastapi", "jinja2", "pydantic"}),
     ),
+    # Phase 4's read-only door (blueprint ADR-6). Narrower than `web/` on
+    # purpose: it answers about work that already happened, so it needs
+    # `store` and nothing from `pipeline`. `mcp` is the SDK the blueprint's
+    # dependency table named for this phase; `pydantic` types the answers,
+    # which is how the SDK publishes an output schema. The package is
+    # `mcp_door` rather than `mcp` so it cannot shadow that SDK -- its own
+    # docstring has the error that taught us.
+    #
+    # Note what is absent: `httpx2` arrives in the environment as a dependency
+    # of `mcp`, and ADR-064's rule is about this column -- no package of ours
+    # imports a second HTTP client, and that stays true here.
+    "mcp_door": (
+        frozenset({"store", "ports"}),
+        frozenset({"mcp", "pydantic"}),
+    ),
 }
 
 #: The composition root: these may import everything, which is the whole

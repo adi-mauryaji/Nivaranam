@@ -15,6 +15,7 @@ dependencies = [
     # Pinned directly because `ports/` imports it directly, rather than
     # inheriting whatever fastapi happens to resolve.
     "pydantic==2.14.4",
+    "mcp==2.4.1",
 ]
 
 [project.scripts]
