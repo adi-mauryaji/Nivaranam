@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nivaranam — direction A, the decision note</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23ece8dd'/%3E%3Crect x='4.5' y='4.5' width='23' height='23' fill='none' stroke='%238c2f23' stroke-width='2'/%3E%3Cpath d='M11 10h10M11 14h10M11 18h5c3 0 3-8-1-8' fill='none' stroke='%2315120e' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="preload" href="../../fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../fonts/fonts.css">
+<style>
+  :root {
+    --bond:    #ece8dd;
+    --sheet:   #f7f4ec;
+    --carbon:  #15120e;
+    --faded:   #625c53;
+    --rule:    #ccc5b6;
+    --oxide:   #8c2f23;
+    --paid:    #1f5d4c;
+    --serif: 'Newsreader', Georgia, serif;
+    --mono: 'Plex Mono', ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bond);
+    color: var(--carbon);
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1.55;
+    /* laid paper: two hairline grids at low contrast, not an image */
+    background-image:
+      repeating-linear-gradient(90deg, rgba(21,18,14,.035) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(0deg, rgba(21,18,14,.022) 0 1px, transparent 1px 4px);
+  }
+
+  .page {
+    /* the note runs off the right edge on purpose; clipping it here keeps the
+       crop and keeps the document from scrolling sideways (WCAG 1.4.10) */
+    overflow-x: clip;
+    overflow-y: visible;
+    min-height: 100svh;
+    display: grid;
+    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+    grid-template-rows: 1fr auto;          /* the footer sits on the baseline of the screen */
+    column-gap: 4rem;
+    align-items: start;
+    max-width: 1560px;
+    margin: 0 auto;
+    padding: 2.5rem 0 0 clamp(1.25rem, 4vw, 5rem);
+  }
+
+  /* ---------- left: the statement ---------- */
+  .masthead {
+    display: flex;
+    align-items: baseline;
+    gap: .9rem;
+    font-family: var(--mono);
+    font-size: .74rem;
+    letter-spacing: .04em;
+    color: var(--faded);
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: .7rem;
+  }
+  .masthead b { font-weight: 500; color: var(--carbon); letter-spacing: .1em; }
+  .masthead span { margin-left: auto; }
+
+  h1 {
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: clamp(2.6rem, 5.1vw, 5rem);
+    line-height: .99;
+    letter-spacing: -0.022em;
+    margin: 3.2rem 0 0;
+    max-width: 13ch;
+    text-wrap: balance;
+  }
+  h1 em {
+    font-style: normal;
+    font-weight: 600;
+    border-bottom: 3px solid var(--oxide);
+    padding-bottom: .04em;
+  }
+  .standfirst {
+    margin: 1.9rem 0 0;
+    max-width: 38ch;
+    font-size: 1.14rem;
+    color: #3b3630;
+  }
+  .ledger {
+    margin: 2.6rem 0 0;
+    border-top: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: .76rem;
+    color: var(--faded);
+    max-width: 30rem;
+  }
+  .ledger div {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    gap: 1.2rem;
+    padding: .55rem 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .ledger b { font-weight: 500; color: var(--carbon); }
+
+  /* ---------- right: the note ---------- */
+  .noteholder { padding-top: 2.6rem; }
+  .note {
+    position: relative;
+    background: var(--sheet);
+    border: 1px solid var(--rule);
+    box-shadow: 0 1px 0 var(--rule), 22px 22px 0 -1px rgba(21,18,14,.045);
+    padding: 2.4rem 2.6rem 3.2rem;
+    /* break the grid: the sheet runs off the right edge */
+    margin-right: -2rem;
+    font-family: var(--mono);
+  }
+  .note::before {
+    content: "";
+    position: absolute;
+    inset: .5rem;
+    border: 1px solid var(--rule);
+    pointer-events: none;
+  }
+  .note-head {
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
+    font-size: .76rem;
+    letter-spacing: .06em;
+    color: var(--faded);
+    border-bottom: 2px solid var(--carbon);
+    padding-bottom: .7rem;
+  }
+  .note-head b { font-weight: 500; color: var(--carbon); font-size: .95rem; letter-spacing: .14em; white-space: nowrap; }
+  .note-head span { margin-left: auto; text-transform: none; }
+
+  .field {
+    display: grid;
+    grid-template-columns: 8.5rem 1fr;
+    gap: .2rem .9rem;
+    align-items: baseline;
+    padding: .78rem 0;
+    border-bottom: 1px dotted var(--rule);
+    font-size: .86rem;
+  }
+  .field dt { color: var(--faded); font-size: .76rem; letter-spacing: .03em; }
+  .field dd { margin: 0; color: var(--carbon); }
+  .by {
+    margin-left: .75rem;
+    font-size: .64rem;
+    letter-spacing: .09em;
+    padding: .18em .5em;
+    border: 1px solid currentColor;
+    white-space: nowrap;
+  }
+  .by.model { color: #6b5520; }
+  .by.code  { color: #2d4f44; }
+
+  .amount {
+    font-family: var(--serif);
+    font-size: clamp(2.3rem, 3.4vw, 3.3rem);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .amount-row { align-items: end; padding: 1.15rem 0 1rem; }
+
+  .verdict {
+    margin-top: 1.4rem;
+    border: 2px solid var(--oxide);
+    color: var(--oxide);
+    padding: .9rem 1.1rem;
+    display: flex;
+    align-items: baseline;
+    gap: .9rem;
+  }
+  .verdict strong {
+    font-size: 1.02rem;
+    letter-spacing: .12em;
+    font-weight: 500;
+  }
+  .verdict small { font-size: .74rem; color: #6d4038; letter-spacing: .02em; }
+
+  .stamp {
+    position: absolute;
+    right: 1.7rem;
+    bottom: 1.2rem;
+    transform: rotate(-7deg);
+    border: 3px double var(--oxide);
+    color: var(--oxide);
+    font-family: var(--mono);
+    font-size: .8rem;
+    letter-spacing: .18em;
+    padding: .45rem .8rem;
+    opacity: .85;
+  }
+
+  dl { margin: 0; }
+
+  footer {
+    grid-column: 1 / -1;
+    margin-top: 3rem;
+    padding: 1rem clamp(1.25rem, 4vw, 5rem) 1.4rem 0;
+    font-family: var(--mono);
+    font-size: .72rem;
+    color: var(--faded);
+    border-top: 1px solid var(--rule);
+    display: flex;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+  }
+
+  /* ---------- the note writes itself ---------- */
+  @media (prefers-reduced-motion: no-preference) {
+    .w { display: inline-block; clip-path: inset(0 100% 0 0); animation: write .42s steps(24, end) both; }
+    .field:nth-of-type(1) .w { animation-delay: .35s; }
+    .field:nth-of-type(2) .w { animation-delay: .60s; }
+    .field:nth-of-type(3) .w { animation-delay: .85s; }
+    .field:nth-of-type(4) .w { animation-delay: 1.10s; }
+    .field:nth-of-type(5) .w { animation-delay: 1.35s; }
+    .verdict { animation: appear .5s cubic-bezier(.2,.7,.3,1) 1.75s both; }
+    .stamp { animation: land .34s cubic-bezier(.2,1.1,.3,1) 2.15s both; }
+    .by { animation: appear .4s ease-out both; animation-delay: 2.55s; }
+    @keyframes write { to { clip-path: inset(0 0 0 0); } }
+    @keyframes appear { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @keyframes land {
+      from { opacity: 0; transform: rotate(-7deg) scale(1.5); }
+      to   { opacity: .85; transform: rotate(-7deg) scale(1); }
+    }
+  }
+
+  a:focus-visible, button:focus-visible { outline: 3px solid var(--oxide); outline-offset: 3px; }
+
+  @media (max-width: 62rem) {
+    .page { grid-template-columns: 1fr; padding-right: clamp(1.25rem, 4vw, 5rem); row-gap: 2.4rem; }
+    .note { margin-right: 0; box-shadow: 0 1px 0 var(--rule), 12px 12px 0 -1px rgba(21,18,14,.045); }
+    .noteholder { padding-top: 0; }
+    h1 { margin-top: 2.2rem; }
+  }
+  @media (max-width: 30rem) {
+    .page { padding-left: 1.1rem; padding-right: 1.1rem; }
+    h1 { font-size: 2.45rem; max-width: 15ch; }
+    .note { padding: 1.4rem 1.1rem 3rem; }
+    .note-head { flex-wrap: wrap; gap: .25rem .8rem; }
+    .note-head span { margin-left: 0; flex-basis: 100%; }
+    .field { grid-template-columns: 1fr; gap: .2rem; padding: .62rem 0; }
+    .field dd { font-size: .95rem; }
+    .field dd.amount { font-size: 2.9rem; }
+    .by { justify-self: start; margin-top: .25rem; }
+    .stamp { right: .9rem; bottom: .8rem; font-size: .68rem; }
+    .ledger { max-width: none; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <div>
+    <div class="masthead"><b>NIVARANAM</b> refund &amp; dispute agent <span>direction A</span></div>
+
+    <h1>It will not pay you, and it <em>names the rule</em> that said so.</h1>
+
+    <p class="standfirst">Eight policy rules stand between a claim and the money. Five of them
+      nobody can waive — not the model, not the reviewer, not the person who wrote them.</p>
+
+    <div class="ledger">
+      <div><span>the model decides</span> <b>claim type, order lines</b></div>
+      <div><span>python decides</span> <b>the amount, the outcome</b></div>
+      <div><span>refund functions the model holds</span> <b>none</b></div>
+    </div>
+  </div>
+
+  <div class="noteholder">
+    <article class="note">
+      <div class="note-head"><b>CASE 0041</b> <span>demo store · policy p0-placeholder</span></div>
+      <dl>
+        <div class="field">
+          <dt>order</dt>
+          <dd><span class="w">LL-2291 · captured 24 Dec</span></dd>
+        </div>
+        <div class="field">
+          <dt>claim type</dt>
+          <dd><span class="w">damaged or wrong item</span><span class="by model">model</span></dd>
+        </div>
+        <div class="field">
+          <dt>lines claimed</dt>
+          <dd><span class="w">2 of 3 · the lamp and the shade</span><span class="by model">model</span></dd>
+        </div>
+        <div class="field amount-row">
+          <dt>amount</dt>
+          <dd class="amount"><span class="w">₹2,450.00</span><span class="by code">python</span></dd>
+        </div>
+        <div class="field">
+          <dt>proof</dt>
+          <dd><span class="w">unprovable from the records</span><span class="by code">python</span></dd>
+        </div>
+      </dl>
+
+      <div class="verdict">
+        <strong>A PERSON DECIDES THIS ONE</strong>
+        <small>S1 · above the automatic ceiling of ₹2,000</small>
+      </div>
+      <div class="stamp">NOT PAID</div>
+    </article>
+  </div>
+
+  <footer>
+    <span>1096 tests · pyright clean</span>
+    <span>one process · one PostgreSQL · a laptop</span>
+    <span>no live store, no real customer: zero, and it stays zero</span>
+  </footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nivaranam — direction C, the refusal</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%238a2b1f'/%3E%3Cpath d='M8 8h16M8 14h16M8 21h8c5 0 5-13-2-13' fill='none' stroke='%23f6f2e8' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preload" href="../../fonts/anton-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../fonts/fonts.css">
+<style>
+  :root {
+    --bone:  #f6f2e8;
+    --oxide: #8a2b1f;
+    --paid:  #10483a;
+    --ink:   #140f0c;
+    --display: 'Anton', 'Archivo', system-ui, sans-serif;
+    --sans: 'Archivo', system-ui, sans-serif;
+    --mono: 'Plex Mono', ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100svh;
+    background: var(--oxide);
+    color: var(--bone);
+    font-family: var(--sans);
+    font-size: 17px;
+    overflow-x: hidden;
+  }
+  body.held { background: var(--oxide); }
+
+  /* the flood: a pane of the new colour wipes across when the verdict flips */
+  .flood {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    transform: scaleX(0);
+    transform-origin: left center;
+    will-change: transform;
+  }
+
+  .page {
+    position: relative;
+    z-index: 1;
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+    padding: 2.2rem clamp(1.1rem, 3.4vw, 3.4rem) 2rem;
+    max-width: 1800px;
+    margin: 0 auto;
+  }
+
+  .masthead {
+    display: flex;
+    align-items: baseline;
+    gap: .9rem;
+    font-family: var(--mono);
+    font-size: .72rem;
+    letter-spacing: .06em;
+    color: rgba(246,242,232,.72);
+  }
+  .masthead b { font-weight: 500; color: var(--bone); letter-spacing: .16em; }
+  .masthead span { margin-left: auto; }
+
+  .stage {
+    margin: auto 0;
+    padding: 3vh 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    grid-template-areas: "ask ask" "say rule" "hint rule";
+    column-gap: clamp(2rem, 5vw, 5rem);
+    align-items: end;
+  }
+  .ask { grid-area: ask; }
+  h1 { grid-area: say; }
+  .rule { grid-area: rule; align-self: end; }
+  .hint { grid-area: hint; }
+
+  .ask {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: baseline;
+    gap: .1em;
+    font-family: var(--display);
+    font-size: clamp(4.6rem, 17vw, 17rem);
+    line-height: .82;
+    letter-spacing: -0.012em;
+    margin-left: -0.055em;   /* optical: hang the rupee sign into the margin */
+  }
+  .ask .cur { opacity: .55; }
+  .ask input {
+    font: inherit;
+    letter-spacing: inherit;
+    color: var(--bone);
+    background: none;
+    border: 0;
+    border-bottom: .055em solid rgba(246,242,232,.55);  /* >=3:1 on both floods (UI boundary) */
+    padding: 0 0 .02em;
+    width: 5.2ch;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+    caret-color: var(--bone);
+  }
+  .ask input:focus { outline: none; border-bottom-color: var(--bone); }
+  .ask input:focus-visible { outline: 3px solid var(--bone); outline-offset: .06em; }
+  .ask input::-webkit-outer-spin-button, .ask input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+  h1 {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: clamp(2.6rem, 6.6vw, 6.4rem);
+    line-height: .95;
+    letter-spacing: -0.004em;
+    margin: .18em 0 0;
+    max-width: 14ch;
+    text-transform: uppercase;
+  }
+
+  .rule {
+    margin: 0 0 .5rem;
+    font-family: var(--mono);
+    font-size: .88rem;
+    letter-spacing: .02em;
+    color: rgba(246,242,232,.82);
+    max-width: 52ch;
+    line-height: 1.55;
+    border-left: 2px solid rgba(246,242,232,.45);
+    padding-left: 1rem;
+  }
+  .rule b { color: var(--bone); font-weight: 500; }
+
+  .hint {
+    margin: 1.1rem 0 0;
+    font-family: var(--mono);
+    font-size: .72rem;
+    letter-spacing: .02em;
+    color: rgba(246,242,232,.74);  /* AA on both floods: 5.9:1 green, 4.9:1 oxide */
+  }
+
+  footer {
+    margin-top: auto;
+    padding-top: 1.6rem;
+    border-top: 1px solid rgba(246,242,232,.22);
+    font-family: var(--mono);
+    font-size: .7rem;
+    letter-spacing: .02em;
+    color: rgba(246,242,232,.72);
+    display: flex; gap: 1.6rem; flex-wrap: wrap;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .flood { transition: transform .52s cubic-bezier(.65,0,.2,1); }
+    .flood.run { transform: scaleX(1); }
+    .ask, h1, .rule { animation: rise .75s cubic-bezier(.16,.84,.3,1) both; }
+    h1 { animation-delay: .1s; }
+    .rule { animation-delay: .22s; }
+    @keyframes rise { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body { transition: background .18s linear; }
+  }
+
+  @media (max-width: 30rem) {
+    .page { padding: 1.4rem 1.1rem 1.6rem; }
+    .stage { display: block; }
+    .ask { font-size: 5.3rem; margin-left: 0; }
+    .ask input { width: 4.6ch; }
+    h1 { font-size: 2.6rem; max-width: 13ch; }
+    .rule { margin: 1.6rem 0 0; }
+    .hint { margin-top: 1rem; }
+    .rule { font-size: .8rem; }
+    footer { font-size: .64rem; gap: .5rem 1.1rem; }
+  }
+</style>
+</head>
+<body>
+<div class="flood" id="flood" aria-hidden="true"></div>
+
+<main class="page">
+  <div class="masthead"><b>NIVARANAM</b> refund &amp; dispute agent <span>direction C</span></div>
+
+  <div class="stage">
+    <div class="ask">
+      <span class="cur" aria-hidden="true">₹</span>
+      <label for="amt" class="visually-hidden" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">Refund asked for, in rupees</label>
+      <input id="amt" type="text" inputmode="numeric" value="2,450" autocomplete="off" spellcheck="false">
+    </div>
+
+    <h1 id="verdict">A person decides this one.</h1>
+
+    <p class="rule" id="rule">
+      <b>S1 stopped it.</b> ₹2,450 is above the automatic ceiling of ₹2,000. S1 is a soft rule,
+      so a reviewer may waive it — and the waiver is written on the case under their name.
+      Store policy <b>p0-placeholder</b>.
+    </p>
+
+    <p class="hint">type an amount — the page answers the way the system does</p>
+  </div>
+
+  <footer>
+    <span>8 rules · 5 of them nobody can waive</span>
+    <span>1096 tests · pyright clean</span>
+    <span>no live store, no real customer: zero, and it stays zero</span>
+  </footer>
+</main>
+
+<script>
+  const CEILING = 2000;
+  const PAID = '#10483a', OXIDE = '#8a2b1f';
+  const amt = document.getElementById('amt');
+  const verdict = document.getElementById('verdict');
+  const rule = document.getElementById('rule');
+  const flood = document.getElementById('flood');
+  const inr = (n) => n.toLocaleString('en-IN');
+  let held = true;
+
+  function paint(nextHeld, colour) {
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) { document.body.style.background = colour; return; }
+    flood.style.background = colour;
+    flood.classList.remove('run');
+    void flood.offsetWidth;            // restart the wipe
+    flood.classList.add('run');
+    flood.addEventListener('transitionend', () => {
+      document.body.style.background = colour;
+      flood.classList.remove('run');
+    }, { once: true });
+  }
+
+  function render(fromInput) {
+    const digits = amt.value.replace(/[^\d]/g, '').slice(0, 7);
+    const v = digits === '' ? 0 : Number(digits);
+    if (fromInput) {
+      const atEnd = amt.selectionStart === amt.value.length;
+      amt.value = digits === '' ? '' : inr(v);
+      if (atEnd) amt.setSelectionRange(amt.value.length, amt.value.length);
+    }
+    const nextHeld = v > CEILING;
+    verdict.textContent = nextHeld
+      ? 'A person decides this one.'
+      : 'This goes out without asking anyone.';
+    rule.innerHTML = nextHeld
+      ? '<b>S1 stopped it.</b> ₹' + inr(v) + ' is above the automatic ceiling of ₹' + inr(CEILING)
+        + '. S1 is a soft rule, so a reviewer may waive it — and the waiver is written on the case '
+        + 'under their name. Store policy <b>p0-placeholder</b>.'
+      : '<b>Every soft rule clear.</b> Python computed the amount from the order records; the model '
+        + 'only said which claim type and which lines. Store policy <b>p0-placeholder</b>.';
+    if (nextHeld !== held) { held = nextHeld; paint(nextHeld, nextHeld ? OXIDE : PAID); }
+  }
+
+  amt.addEventListener('input', () => render(true));
+  render(false);
+</script>
+</body>
+</html>

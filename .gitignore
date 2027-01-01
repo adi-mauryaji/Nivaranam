@@ -101,3 +101,9 @@ profiles.local.toml
 # serve` has a UI to serve -- README says so.
 frontend/node_modules/
 nivaranam/web/static/
+
+# Step-2 direction sketches. The HTML is tracked and so is the comparison that
+# chose between them; what `verify.mjs` renders from them is not -- it is build
+# output of a review, the same reasoning as `.playwright-mcp/` above, and one
+# command in `design/directions/README.md` regenerates all of it.
+/design/directions/*/verify/

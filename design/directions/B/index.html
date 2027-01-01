@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nivaranam — direction B, behind the glass</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a1017'/%3E%3Crect x='5' y='6' width='9' height='20' fill='%23e9eff3' opacity='.18'/%3E%3Crect x='18' y='6' width='9' height='20' fill='%23c9a24a' opacity='.3'/%3E%3Cpath d='M5 6v20M18 6v20' stroke='%2367cbdb' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="preload" href="../../fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../fonts/fonts.css">
+<style>
+  :root {
+    --hall:   #0a1017;
+    --deep:   #0e1823;
+    --steel:  #16222e;
+    --light:  #e9eff3;
+    --quiet:  #8ba0ae;
+    --rim:    #67cbdb;
+    --brass:  #c9a24a;
+    --paid:   #5fc39f;
+    --stop:   #e88b78;
+    --sans: 'Archivo', system-ui, sans-serif;
+    --mono: 'Plex Mono', ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100svh;
+    /* opaque base first: the glows are layers on top of it, never the background
+       on their own, and a checker that reads one stop at a time still sees dark */
+    background-color: var(--hall);
+    background-image:
+      radial-gradient(120% 90% at 78% 8%, rgba(103,203,219,.13), transparent 62%),
+      radial-gradient(90% 70% at 10% 100%, rgba(201,162,74,.08), transparent 60%),
+      linear-gradient(180deg, #0a1017, var(--deep) 62%, #0c141d);
+    color: var(--light);
+    font-family: var(--sans);
+    font-size: 17px;
+    line-height: 1.55;
+  }
+  .page {
+    max-width: 1560px;
+    margin: 0 auto;
+    padding: 2.4rem clamp(1.1rem, 4vw, 5rem) 2.6rem;
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .masthead {
+    display: flex;
+    align-items: baseline;
+    gap: .9rem;
+    font-family: var(--mono);
+    font-size: .74rem;
+    letter-spacing: .05em;
+    color: var(--quiet);
+    border-bottom: 1px solid rgba(233,239,243,.13);
+    padding-bottom: .75rem;
+  }
+  .masthead b { font-weight: 500; color: var(--light); letter-spacing: .14em; }
+  .masthead span { margin-left: auto; }
+
+  .top { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.72fr); gap: 3.5rem; align-items: end; margin: 3.4rem 0 2.6rem; }
+  h1 {
+    font-family: var(--sans);
+    font-weight: 700;
+    font-stretch: 79%;
+    font-size: clamp(2.6rem, 5.9vw, 5.9rem);
+    line-height: .93;
+    letter-spacing: -0.025em;
+    margin: 0;
+    max-width: 17ch;
+  }
+  h1 i {
+    font-style: normal;
+    font-weight: 250;
+    font-stretch: 100%;
+    color: var(--brass);
+  }
+  .standfirst { margin: 0 0 .4rem; color: var(--quiet); max-width: 40ch; font-size: 1.08rem; }
+  .standfirst b { color: var(--light); font-weight: 500; }
+
+  /* ---------- the hall ---------- */
+  .hall {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    grid-template-columns: auto repeat(6, minmax(0, 1fr)) auto;
+    gap: clamp(.4rem, .9vw, 1rem);
+    align-items: stretch;
+    min-height: 15.5rem;
+    padding: 1.1rem 0;
+  }
+  .hall::before {
+    /* the floor the light falls on */
+    content: "";
+    position: absolute;
+    left: 0; right: 0; bottom: -1.1rem; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(103,203,219,.4), rgba(201,162,74,.35), transparent);
+  }
+  /* what the glass has to refract: the hall's own light, behind every pane */
+  .hall::after {
+    content: "";
+    position: absolute;
+    inset: -2rem -1rem;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      repeating-linear-gradient(90deg, rgba(233,239,243,.05) 0 1px, transparent 1px 46px),
+      repeating-linear-gradient(0deg, rgba(233,239,243,.035) 0 1px, transparent 1px 46px),
+      radial-gradient(60% 120% at 6% 50%, rgba(103,203,219,.42), transparent 58%),
+      radial-gradient(52% 120% at 92% 55%, rgba(201,162,74,.3), transparent 60%);
+    -webkit-mask-image: radial-gradient(78% 86% at 50% 50%, #000 42%, transparent 100%);
+    mask-image: radial-gradient(78% 86% at 50% 50%, #000 42%, transparent 100%);
+  }
+
+  .token {
+    align-self: center;
+    width: 3.1rem;
+    display: grid;
+    justify-items: center;
+    gap: .5rem;
+    font-family: var(--mono);
+    font-size: .6rem;
+    letter-spacing: .08em;
+    color: var(--quiet);
+    text-align: center;
+  }
+  .token i {
+    display: block;
+    width: 13px; height: 13px;
+    border-radius: 50%;
+    background: var(--rim);
+    box-shadow: 0 0 0 5px rgba(103,203,219,.16), 0 0 26px 6px rgba(103,203,219,.55);
+  }
+
+  .pane {
+    position: relative;
+    border: 1px solid rgba(233,239,243,.14);
+    border-top-color: rgba(233,239,243,.3);
+    border-radius: 2px;
+    background: linear-gradient(170deg, rgba(233,239,243,.085), rgba(233,239,243,.022) 45%, rgba(10,16,23,.18));
+    -webkit-backdrop-filter: blur(9px) saturate(118%);
+    backdrop-filter: blur(9px) saturate(118%);
+    padding: .95rem .8rem .9rem;
+    display: flex;
+    flex-direction: column;
+    gap: .55rem;
+    overflow: hidden;
+  }
+  .pane::after {
+    /* light catching the leading edge */
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0; width: 2px;
+    background: linear-gradient(180deg, transparent, var(--rim) 22%, var(--rim) 72%, transparent);
+    opacity: .5;
+  }
+  .pane kbd {
+    font-family: var(--mono);
+    font-size: .68rem;
+    font-weight: 500;
+    letter-spacing: .12em;
+    color: var(--rim);
+    background: none;
+  }
+  .pane p {
+    margin: 0;
+    font-size: .8rem;
+    line-height: 1.38;
+    color: rgba(233,239,243,.82);
+  }
+  .pane .etch {
+    margin-top: auto;
+    font-family: var(--mono);
+    font-size: .58rem;
+    letter-spacing: .14em;
+    color: #9fb2bb;   /* etched, but still AA on the lightest pane stop (5.45:1) */
+  }
+
+  .pane.soft {
+    border-color: rgba(201,162,74,.42);
+    border-top-color: rgba(201,162,74,.6);
+    background: linear-gradient(170deg, rgba(201,162,74,.14), rgba(201,162,74,.03) 50%, rgba(10,16,23,.2));
+  }
+  .pane.soft kbd { color: var(--brass); }
+  .pane.soft::after { background: linear-gradient(180deg, transparent, var(--brass) 22%, var(--brass) 72%, transparent); }
+  .pane.soft .handle {
+    position: absolute;
+    right: .7rem; top: 50%;
+    width: 10px; height: 2.6rem;
+    margin-top: -1.3rem;
+    border-radius: 5px;
+    background: linear-gradient(90deg, #8a6c25, var(--brass) 45%, #f0d593 60%, #8a6c25);
+    box-shadow: 0 0 16px rgba(201,162,74,.45);
+  }
+  /* frosted = refused */
+  .pane.frosted {
+    background: linear-gradient(170deg, rgba(232,139,120,.2), rgba(232,139,120,.05) 52%, rgba(10,16,23,.22));
+    border-color: rgba(232,139,120,.5);
+  }
+  .pane.frosted::after { background: linear-gradient(180deg, transparent, var(--stop) 22%, var(--stop) 72%, transparent); opacity: .85; }
+
+  .alcove {
+    align-self: stretch;
+    width: clamp(11rem, 18vw, 17rem);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: .35rem;
+    padding-left: clamp(.8rem, 1.6vw, 1.8rem);
+    border-left: 1px solid rgba(233,239,243,.14);
+  }
+  .alcove .cap { font-family: var(--mono); font-size: .62rem; letter-spacing: .14em; color: var(--quiet); }
+  .money {
+    font-family: var(--sans);
+    font-weight: 600;
+    font-stretch: 88%;
+    font-size: clamp(2.2rem, 3.5vw, 3.3rem);
+    line-height: .95;
+    letter-spacing: -0.035em;
+    font-variant-numeric: tabular-nums;
+    color: var(--light);
+    text-shadow: 0 0 34px rgba(103,203,219,.35);
+  }
+
+  /* ---------- the control ---------- */
+  .control {
+    margin-top: 2.6rem;
+    display: grid;
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+    gap: 2.4rem;
+    align-items: center;
+  }
+  .control label { display: block; font-family: var(--mono); font-size: .66rem; letter-spacing: .14em; color: var(--quiet); margin-bottom: .55rem; }
+  /* the claim is typed, in the same face and size as the money behind the glass */
+  .typed { display: flex; align-items: baseline; gap: .12em; }
+  .typed .cur {
+    font-family: var(--sans); font-weight: 600; font-stretch: 88%;
+    font-size: clamp(2.2rem, 3.5vw, 3.3rem); line-height: .95;
+    letter-spacing: -0.035em; color: var(--quiet);
+  }
+  .typed input {
+    font-family: var(--sans); font-weight: 600; font-stretch: 88%;
+    font-size: clamp(2.2rem, 3.5vw, 3.3rem); line-height: .95;
+    letter-spacing: -0.035em; font-variant-numeric: tabular-nums;
+    width: 6.2ch; min-height: 2.6rem;
+    color: var(--light); background: none;
+    border: 0; border-bottom: 2px solid var(--brass);
+    padding: 0 .06em .1rem; caret-color: var(--brass);
+  }
+  .typed input:focus { outline: none; border-bottom-color: var(--rim); }
+  .typed input:focus-visible { outline: 3px solid var(--rim); outline-offset: 5px; }
+  .verdict { font-size: 1.22rem; line-height: 1.4; max-width: 44ch; }
+  .verdict strong { font-weight: 600; }
+  .verdict .tag {
+    font-family: var(--mono);
+    font-size: .68rem;
+    letter-spacing: .1em;
+    border: 1px solid currentColor;
+    padding: .18em .5em;
+    margin-right: .6rem;
+    white-space: nowrap;
+  }
+  .verdict.ok { color: var(--paid); }
+  .verdict.held { color: var(--stop); }
+  .verdict em { font-style: normal; color: var(--quiet); display: block; font-size: .84rem; margin-top: .45rem; font-family: var(--mono); letter-spacing: .02em; }
+
+  footer {
+    margin-top: auto;
+    padding-top: 2.2rem;
+    font-family: var(--mono);
+    font-size: .7rem;
+    color: var(--quiet);
+    display: flex; gap: 1.6rem; flex-wrap: wrap;
+    border-top: 1px solid rgba(233,239,243,.1);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .pane { animation: rise .7s cubic-bezier(.16,.84,.3,1) both; }
+    .pane:nth-child(2) { animation-delay: .20s; }
+    .pane:nth-child(3) { animation-delay: .28s; }
+    .pane:nth-child(4) { animation-delay: .36s; }
+    .pane:nth-child(5) { animation-delay: .44s; }
+    .pane:nth-child(6) { animation-delay: .52s; }
+    .pane:nth-child(7) { animation-delay: .60s; }
+    .token i { animation: pulse 2.6s ease-in-out .9s infinite; }
+    h1 { animation: rise .8s cubic-bezier(.16,.84,.3,1) both; }
+    .standfirst { animation: rise .7s cubic-bezier(.16,.84,.3,1) .12s both; }
+    .money { animation: rise .8s cubic-bezier(.16,.84,.3,1) .8s both; }
+    .pane, .money, .verdict { transition: background .45s ease, border-color .45s ease, color .2s ease; }
+    @keyframes rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+    @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: .7; } }
+  }
+
+  @media (max-width: 70rem) {
+    .top { grid-template-columns: 1fr; gap: 1.6rem; align-items: start; }
+    .hall { grid-template-columns: auto repeat(3, minmax(0,1fr)); grid-auto-rows: minmax(8.5rem, auto); }
+    .alcove { grid-column: 2 / -1; width: auto; border-left: 0; border-top: 1px solid rgba(233,239,243,.14); padding: 1rem 0 0; }
+    .control { grid-template-columns: 1fr; gap: 1.4rem; }
+  }
+  @media (max-width: 46rem) {
+    /* recomposed for the phone: you move the claim first, then watch the panes */
+    .page { display: flex; flex-direction: column; }
+    .control { order: 2; margin-top: 1.8rem; }
+    .hall { order: 3; margin-top: 1.4rem; }
+    footer { order: 4; }
+  }
+  @media (max-width: 30rem) {
+    .page { padding: 1.5rem 1.1rem 2rem; }
+    .top { margin: 2.1rem 0 1.6rem; }
+    h1 { font-size: 2.35rem; max-width: 14ch; }
+    .hall { grid-template-columns: repeat(2, minmax(0,1fr)); gap: .5rem; min-height: 0; }
+    .token { grid-column: 1 / -1; width: auto; flex-direction: row; display: flex; align-items: center; gap: .6rem; text-align: left; margin-bottom: .2rem; }
+    .pane { padding: .8rem .7rem; }
+    .pane p { font-size: .76rem; }
+    .pane.soft .handle { right: .45rem; height: 1.8rem; margin-top: -.9rem; }
+    .alcove { grid-column: 1 / -1; }
+    .money { font-size: 2.9rem; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="masthead"><b>NIVARANAM</b> refund &amp; dispute agent <span>direction B</span></div>
+
+  <div class="top">
+    <h1>Five panes nobody can lift. <i>One with a handle.</i></h1>
+    <p class="standfirst">The claim arrives on the left. The money sits on the right, visible the whole way.
+      Five hard rules are etched into glass the model cannot reach — and neither can the reviewer.
+      Only the sixth pane has a handle, and <b>a person holds it</b>.</p>
+  </div>
+
+  <div class="hall">
+    <div class="token"><i></i>claim</div>
+
+    <div class="pane"><kbd>H1</kbd><p>The order belongs to this customer and this store.</p><span class="etch">hard</span></div>
+    <div class="pane"><kbd>H2</kbd><p>The amount is computed from the records. It is never supplied.</p><span class="etch">hard</span></div>
+    <div class="pane" id="hard3"><kbd>H3</kbd><p>Refunds on an order never exceed what was captured.</p><span class="etch">hard</span></div>
+    <div class="pane"><kbd>H4</kbd><p>Each order line is refunded at most once.</p><span class="etch">hard</span></div>
+    <div class="pane"><kbd>H5</kbd><p>An amount is non-zero only when the outcome is a refund.</p><span class="etch">hard · and in the database</span></div>
+    <div class="pane soft" id="soft"><kbd>S1</kbd><p>Small enough to pay without a person looking.</p><span class="etch">soft · waivable, on the record</span><span class="handle"></span></div>
+
+    <div class="alcove">
+      <span class="cap">THE MONEY</span>
+      <span class="money">₹4,980.00</span>
+      <span class="cap">captured on order LL-2291</span>
+    </div>
+  </div>
+
+  <div class="control">
+    <div>
+      <label for="amt">THE CLAIM · type an amount</label>
+      <div class="typed">
+        <span class="cur" aria-hidden="true">₹</span>
+        <input id="amt" type="text" inputmode="numeric" value="1,200"
+               autocomplete="off" spellcheck="false" aria-describedby="verdict">
+      </div>
+    </div>
+    <p class="verdict ok" id="verdict">
+      <span class="tag">GOES OUT</span><strong>₹1,200.00 is paid without a person.</strong>
+      <em>every pane clear · store policy p0-placeholder</em>
+    </p>
+  </div>
+
+  <footer>
+    <span>8 rules · 5 of them hard</span>
+    <span>the model never gets a refund function</span>
+    <span>no live store, no real customer: zero, and it stays zero</span>
+  </footer>
+</main>
+
+<script>
+  const CEILING  = 2000;      // S1, this store's p0-placeholder policy
+  const CAPTURED = 4980;      // what the order actually took, H3's hard limit
+  const amt = document.getElementById('amt');
+  const soft = document.getElementById('soft');
+  const hard3 = document.getElementById('hard3');
+  const verdict = document.getElementById('verdict');
+  const inr = (n) => n.toLocaleString('en-IN');
+  const rupees = (n) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function render(fromInput) {
+    const digits = amt.value.replace(/[^\d]/g, '').slice(0, 7);
+    const v = digits === '' ? 0 : Number(digits);
+    if (fromInput) {
+      const atEnd = amt.selectionStart === amt.value.length;
+      amt.value = digits === '' ? '' : inr(v);
+      if (atEnd) amt.setSelectionRange(amt.value.length, amt.value.length);
+    }
+
+    const overCapture = v > CAPTURED;
+    const overCeiling = !overCapture && v > CEILING;
+    hard3.classList.toggle('frosted', overCapture);
+    soft.classList.toggle('frosted', overCeiling);
+
+    if (overCapture) {
+      verdict.className = 'verdict held';
+      verdict.innerHTML = '<span class="tag">NOBODY CAN PAY THIS</span>'
+        + '<strong>' + rupees(v) + ' is more than the order took.</strong>'
+        + '<em>H3 · a hard rule. That pane has no handle — the desk cannot open it either.</em>';
+    } else if (overCeiling) {
+      verdict.className = 'verdict held';
+      verdict.innerHTML = '<span class="tag">A PERSON DECIDES</span>'
+        + '<strong>' + rupees(v) + ' waits for the desk.</strong>'
+        + '<em>S1 · above the automatic ceiling of ₹2,000. A reviewer may waive it, under their name.</em>';
+    } else {
+      verdict.className = 'verdict ok';
+      verdict.innerHTML = '<span class="tag">GOES OUT</span>'
+        + '<strong>' + rupees(v) + ' is paid without a person.</strong>'
+        + '<em>every pane clear · store policy p0-placeholder</em>';
+    }
+  }
+
+  amt.addEventListener('input', () => render(true));
+  amt.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 500 : 50;
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const v = Number(amt.value.replace(/[^\d]/g, '') || 0);
+    amt.value = inr(Math.max(0, v + (e.key === 'ArrowUp' ? step : -step)));
+    render(false);
+  });
+  render(false);
+</script>
+</body>
+</html>
