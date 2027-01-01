@@ -1,4 +1,4 @@
-"""A stateful stand-in for Razorpay's refund endpoints.
+"""A stateful stand-in for Razorpay's refund endpoints, and its orders.
 
 Shared by `test_razorpay.py` and by the contract suite, which runs the real
 adapter against it as a third `RefundGateway` implementation. Only the socket
@@ -17,10 +17,18 @@ test pass for a reason the real provider may not supply.
 Set `honours_the_header = True` to get the kinder provider, which is useful
 for showing that the adapter does not *depend* on the lookup being the only
 thing holding it up.
+
+The orders half is here for the showcase shop's till (`storefront/till.py`),
+which moves money the other way. It signs the way Razorpay signs -- HMAC-SHA256
+over `order_id|payment_id` with the key secret -- so a test can hand the till a
+signature that is right for the right reason, and a wrong one that is wrong for
+the right reason.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import itertools
 import json
 from typing import Any
@@ -65,7 +73,47 @@ class FakeRazorpay:
         #: *looking up* means nothing was sent, and a timeout while *creating*
         #: means something was.
         self.next_create_raises: Exception | None = None
+        #: order_id -> the order as the provider holds it.
+        self.orders: dict[str, dict[str, Any]] = {}
+        #: payment_id -> the payment as the provider holds it.
+        self.payments: dict[str, dict[str, Any]] = {}
+        #: Force one HTTP status on the next order create, then clear it.
+        self.next_order_fails_with: int | None = None
         self._ids = itertools.count(1)
+
+    # --- taking money in, for the shop's till --------------------------------
+
+    def pay(
+        self,
+        order_id: str,
+        *,
+        amount_paise: int | None = None,
+        status: str = "captured",
+        currency: str = "INR",
+    ) -> tuple[str, str]:
+        """Pretend a visitor paid `order_id`. Returns (payment_id, signature).
+
+        The signature is built the way Razorpay builds it, so a till that
+        verifies correctly accepts this one and nothing else.
+        """
+        order = self.orders[order_id]
+        payment_id = f"pay_{next(self._ids):016d}"
+        self.payments[payment_id] = {
+            "id": payment_id,
+            "entity": "payment",
+            "order_id": order_id,
+            "amount": order["amount"] if amount_paise is None else amount_paise,
+            "currency": currency,
+            "status": status,
+            "method": "upi",
+        }
+        return payment_id, self.sign(order_id, payment_id)
+
+    @staticmethod
+    def sign(order_id: str, payment_id: str, secret: str = SECRET) -> str:
+        return hmac.new(
+            secret.encode(), f"{order_id}|{payment_id}".encode(), hashlib.sha256
+        ).hexdigest()
 
     # --- the transport -------------------------------------------------------
 
@@ -81,6 +129,40 @@ class FakeRazorpay:
             raise raising
 
         parts = [p for p in request.url.path.split("/") if p]
+
+        # POST /v1/orders -- the shop opening an order before the visitor pays.
+        if parts[-1] == "orders" and request.method == "POST":
+            return self._open_order(request)
+        # GET /v1/orders/{id} -- the shop reading back the basket it sent.
+        if len(parts) >= 2 and parts[-2] == "orders" and request.method == "GET":
+            order = self.orders.get(parts[-1])
+            if order is None:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "code": "BAD_REQUEST_ERROR",
+                            "description": f"The id provided does not exist: {parts[-1]}",
+                        }
+                    },
+                )
+            return httpx.Response(200, json=order)
+        # GET /v1/payments/{id} -- the till asking what was actually paid,
+        # rather than believing the browser that told it.
+        if len(parts) >= 2 and parts[-2] == "payments" and request.method == "GET":
+            payment = self.payments.get(parts[-1])
+            if payment is None:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "code": "BAD_REQUEST_ERROR",
+                            "description": f"The id provided does not exist: {parts[-1]}",
+                        }
+                    },
+                )
+            return httpx.Response(200, json=payment)
+
         # /v1/refunds -- the health probe.
         if parts[-1] == "refunds" and "payments" not in parts:
             return httpx.Response(200, json={"entity": "collection", "count": 0, "items": []})
@@ -174,3 +256,33 @@ class FakeRazorpay:
         return httpx.Response(
             200, json={"entity": "collection", "count": len(page), "items": page}
         )
+
+    def _open_order(self, request: httpx.Request) -> httpx.Response:
+        if self.next_order_fails_with is not None:
+            code, self.next_order_fails_with = self.next_order_fails_with, None
+            return httpx.Response(
+                code,
+                json={
+                    "error": {
+                        "code": "BAD_REQUEST_ERROR",
+                        "description": "the fake was told to refuse this order",
+                    }
+                },
+            )
+
+        body = json.loads(request.content or b"{}")
+        order_id = f"order_{next(self._ids):016d}"
+        order = {
+            "id": order_id,
+            "entity": "order",
+            "amount": body.get("amount"),
+            "amount_paid": 0,
+            "amount_due": body.get("amount"),
+            "currency": body.get("currency"),
+            "receipt": body.get("receipt"),
+            "status": "created",
+            "attempts": 0,
+            "notes": body.get("notes", {}),
+        }
+        self.orders[order_id] = order
+        return httpx.Response(200, json=order)

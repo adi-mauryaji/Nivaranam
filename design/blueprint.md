@@ -246,7 +246,7 @@ Tone: exact, unhurried, a little severe. Sentence case. No exclamation, no
 Facts used on the showcase: the eight rules and the five hard ones; the
 `p0-placeholder` ceilings (Rs 2,000 automatic, Rs 500 unprovable, Rs 5,000 daily
 store cap, 7-day damage window, 3 refunds in 90 days) always labelled as this
-store's policy; 1096 tests, pyright clean; one process, one PostgreSQL, a laptop;
+store's policy; 1164 tests, pyright clean; one process, one PostgreSQL, a laptop;
 "no live store, no real customer: zero, and it stays zero".
 
 Never on any page: a customer count, a testimonial, a logo, an adoption number,
@@ -315,6 +315,20 @@ bind for that reason.
 | 13 | Motion on/off control | footer, `localStorage` | Chrome on Linux reports "reduce" whenever GNOME animations are off | MOT, A11Y-008 | A | research-backed |
 | 14 | Desk section order | unchanged | it is argued in ADR-048 and tested | ADR-048 | — | project rule |
 | 15 | Fonts | Archivo + IBM Plex Mono, self-hosted, subset | OFL, Rs 0, and latin-ext carries U+20B9 | PERF-003 | B | craft judgement |
+
+### Changed during the build (step 5 onwards)
+
+| # | Decision | Value | Reason |
+|---|---|---|---|
+| 16 | Fonts, corrected | **not** `&text=`-subset; split latin / latin-ext by `unicode-range` | the pages print what a visitor types, and a face cut to the designer's own words breaks on the first accented letter somebody enters. Leaves fonts 187–201 KB against the 150 KB budget, which is the one open warning |
+| 17 | Third surface's shape | a rail that fills, not a token travelling a pipe | there is no token: a stage either holds a finished row or it does not, and animating one would be the page's one lie |
+| 18 | Ticket prose | one field, rendered with its own line breaks | the schema has `body` and no `subject`; `intake` folds the shop form's subject line into it. The first draft invented a `subject` field and the test caught it |
+| 19 | Amounts | server sends paise, page formats | `rupees()` is the one rule for the rupee sign and Indian grouping; a second copy in Python had already written `Rs 499.00` |
+| 20 | Goods over the shop's ceiling | shown on the shelf, disabled, with the reason | the limit is the subject of the whole page; hiding the thing it applies to would waste it |
+| 21 | Disabled Pay button | outline, not faded brass | faded brass under near-black measured 2.48:1, and brass means a hand is on the control |
+| 22 | Stage labels | `--etch`, not `--quiet` | 4.39:1 against the pane's lightest gradient stop, measured, not estimated |
+| 23 | Razorpay contact prefill | dropped; the page says whose form it is instead | their sheet validates the number and ignores a prefilled one, and inventing one that passes means guessing at a real line |
+| 24 | Desk restyle | same faces, same three colours, same 2px cut; **not** the glass | the first rule in `hall.css` is that nothing behind dense tabular data is blurred, and the desk is nothing but that. ADR-079's austerity is argued; this keeps every argued property and changes only what carries family resemblance |
 
 ## 11. Panel record
 

@@ -6,7 +6,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test src/**/*.test.ts"
+    "test": "node --test src/**/*.test.ts",
+    "build:showcase": "tsc --noEmit -p tsconfig.showcase.json && vite build -c vite.showcase.config.ts",
+    "dev:showcase": "vite -c vite.showcase.config.ts"
   },
   "dependencies": {
     "react": "19.3.1",

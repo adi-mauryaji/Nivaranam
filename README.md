@@ -127,6 +127,26 @@ and raises complaints about them, so the queue is arrived at rather than seeded
 ([storefront](reports/storefront.md)). What the desk looks like, and why it is
 laid out that way: [desk](reports/desk.md).
 
+### Something you can touch
+
+`nivaranam showcase` runs three more pages beside the desk, on the same port:
+a pretend shop where you buy an invented thing with a real Razorpay **test**
+payment and then complain about it, and a page that shows that complaint
+moving through the six stages, read back from the database as it goes.
+
+```bash
+uv run nivaranam store --tenant my-shop --money-mode test --policy p0-dev
+cd frontend && npm run build:showcase && cd ..
+uv run nivaranam showcase --shop-tenant my-shop
+```
+
+It trades in its own store and refuses to share the desk's, because that one
+holds the hundred tickets every figure here was measured on. It refuses a live
+Razorpay key before a process starts. Every ticket it writes is `synthetic`,
+so the two counters `nivaranam check` prints — live stores, real tickets —
+stay at 0, and **nothing it shows you is a measurement**
+([showcase](reports/showcase.md)).
+
 No key is needed: `NIVARANAM_INVESTIGATOR=keyword_rules` decides without any
 model call, which is also how the baseline in the table above was measured. With
 a key, `single_pass` uses one call a ticket on a free tier.
@@ -165,13 +185,17 @@ nivaranam/
   pipeline/   the six stages and the worker
   store/      PostgreSQL, migrations, audit, rebuild
   web/        the API, and it serves the built desk
+  storefront/ a pretend shop that books orders and complains about them,
+              a till that takes Razorpay test payments, and the shop's pages
   mcp_door/   a read-only MCP server
-  storefront/ a pretend shop that books orders and complains about them
   bootstrap.py  the only place that composes a system
+  showcase.py   the desk and the shop on one port, for showing it to somebody
 frontend/     the desk: React, TypeScript, Vite; built into web/static/
+  showcase/   the three showcase pages; built into storefront/static/
+  fonts/      the faces both builds share: Archivo, Newsreader, Plex Mono (OFL)
 ```
 
-Which package may import which is itself a test. 1096 tests, pyright clean, exact
+Which package may import which is itself a test. 1164 tests, pyright clean, exact
 version pins; the suite runs on every push against a real PostgreSQL, and fails
 if more than one test skipped — because the database tests skip themselves when
 there is no database, and a green tick over tests that never ran is worse than a

@@ -1,0 +1,1556 @@
+/*
+ * The hall: the showcase's whole visual language, in one file.
+ *
+ * The concept is in `design/blueprint.md` and it is worth one sentence here,
+ * because every value below follows from it: the page is the glass between a
+ * claim and the money. You can see the amount the whole way; five of the
+ * panes in front of it are etched hard rules nobody can lift, and the sixth
+ * has a brass handle, because S1 is the one a reviewer may open.
+ *
+ * Three rules this file keeps, and a reviewer should hold it to:
+ *
+ * 1. `backdrop-filter` appears on `.pane` and nowhere else. Glass is the
+ *    mechanic, not a surface style. The moment it turns up on an unrelated
+ *    card it has stopped meaning anything.
+ * 2. `--brass` is only ever a control a person holds. Not a heading, not a
+ *    border, not a hover. The colour carries the hard/soft distinction
+ *    without a sentence, and it can only do that while it stays rare.
+ * 3. Nothing behind dense tabular data is blurred. The desk reads numbers
+ *    for a living; the hall is where the blur lives.
+ *
+ * The desk keeps its paper (`src/styles.css`). These are the same tokens seen
+ * from the other side.
+ */
+
+/* --- faces ----------------------------------------------------------------
+ *
+ * Self-hosted, OFL 1.1, nothing fetched from a third party at page load.
+ *
+ * Split latin / latin-ext on purpose, with the ranges the upstream subsets
+ * were cut to. U+20B9, the rupee sign, lives in latin-ext -- so every page
+ * that prints an amount pulls the ext file for Plex Mono, and without this
+ * split an amount would fall back to a system face mid-number.
+ *
+ * Amounts are set in Plex Mono, which is why it is Plex Mono's ext file that
+ * is always needed and Archivo's that is usually not: Archivo's ext arrives
+ * only when somebody's own typed text needs it. That is also why these are
+ * not cut down with `&text=`: the pages print what a visitor wrote, and a
+ * face that covers only the words the designer used breaks on the first
+ * accented letter a real person types.
+ *
+ * Budget note: Archivo latin (90 KB) + Plex Mono latin (15 KB) + Plex Mono
+ * ext (13 KB) is about 118 KB on a first view, inside the 150 KB budget.
+ * Archivo ext (86 KB) takes it over, and only when a visitor's own text asks
+ * for it. Instancing Archivo down to the four widths these pages set would
+ * remove most of that; it needs a subsetting tool this project does not have.
+ */
+
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("../fonts/archivo-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("../fonts/archivo-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4,
+    U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Plex Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("../fonts/plexmono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Plex Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("../fonts/plexmono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4,
+    U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* --- tokens --------------------------------------------------------------- */
+
+:root {
+  /* the hall, unlit to lit */
+  --hall: #0a1017;
+  --deep: #0e1823;
+  --steel: #16222e;
+
+  /* ink */
+  --light: #e9eff3;   /* 15.6:1 on --hall */
+  --quiet: #8ba0ae;   /*  6.8:1 */
+  --etch: #9fb2bb;    /*  5.5:1 on the lightest pane stop */
+
+  /* the three things colour is allowed to say */
+  --rim: #67cbdb;     /* light on a glass edge */
+  --brass: #c9a24a;   /* a control a person holds. Only ever that. */
+  --paid: #5fc39f;    /* money moved */
+  --stop: #e88b78;    /* money refused */
+
+  --hair: rgba(233, 239, 243, 0.14);
+  --hair-lit: rgba(233, 239, 243, 0.3);
+
+  --sans: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* spacing, base .25rem */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s6: 1.5rem;
+  --s8: 2rem;
+  --s12: 3rem;
+  --s16: 4rem;
+  --s24: 6rem;
+
+  /* glass is cut, not moulded */
+  --radius: 2px;
+
+  --ease: cubic-bezier(0.16, 0.84, 0.3, 1);
+}
+
+/* --- the page ------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  background-color: var(--hall);
+  /* An opaque base under the glows, so one translucent stop is never the
+     background on its own -- which is also how a contrast checker reading
+     stops one at a time still sees the dark. */
+  background-image:
+    radial-gradient(120% 90% at 78% 6%, rgba(103, 203, 219, 0.13), transparent 62%),
+    radial-gradient(90% 70% at 8% 100%, rgba(201, 162, 74, 0.08), transparent 60%),
+    linear-gradient(180deg, #0a1017, var(--deep) 62%, #0c141d);
+  background-attachment: fixed;
+  color: var(--light);
+  font-family: var(--sans);
+  font-size: 17px;
+  line-height: 1.55;
+}
+
+.page {
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: var(--s8) clamp(1.1rem, 4vw, 5rem) var(--s12);
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* --- masthead ------------------------------------------------------------- */
+
+.masthead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s4);
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.05em;
+  color: var(--quiet);
+  border-bottom: 1px solid var(--hair);
+  padding-bottom: var(--s3);
+}
+
+.masthead b {
+  font-weight: 500;
+  color: var(--light);
+  letter-spacing: 0.14em;
+}
+
+.masthead nav {
+  margin-left: auto;
+  display: flex;
+  gap: var(--s4);
+}
+
+.masthead a {
+  color: var(--quiet);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  padding-bottom: 2px;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+
+.masthead a:hover,
+.masthead a:focus-visible {
+  color: var(--light);
+  border-bottom-color: var(--rim);
+}
+
+.masthead a[aria-current="page"] {
+  color: var(--light);
+  border-bottom-color: var(--hair-lit);
+}
+
+/* --- type ----------------------------------------------------------------- */
+
+h1 {
+  font-weight: 700;
+  font-stretch: 79%;
+  font-size: clamp(2.5rem, 5.9vw, 5.9rem);
+  line-height: 0.93;
+  letter-spacing: -0.025em;
+  margin: 0;
+  max-width: 17ch;
+}
+
+h1 .soft {
+  font-weight: 250;
+  font-stretch: 100%;
+  color: var(--brass);
+}
+
+h2 {
+  font-weight: 650;
+  font-stretch: 86%;
+  font-size: clamp(1.5rem, 2.6vw, 2.3rem);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.lede {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 1.08rem;
+  max-width: 44ch;
+}
+
+.lede b {
+  color: var(--light);
+  font-weight: 500;
+}
+
+.label {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+  color: var(--quiet);
+  margin: 0 0 var(--s2);
+}
+
+.amount {
+  font-weight: 600;
+  font-stretch: 88%;
+  font-size: clamp(2.2rem, 3.5vw, 3.3rem);
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
+
+/* --- panes: the one place glass is allowed --------------------------------- */
+
+.hall {
+  position: relative;
+  isolation: isolate;
+}
+
+/* What the glass has to refract. Without something lit behind them the panes
+   are rectangles with a blur nobody can see. */
+.hall::after {
+  content: "";
+  position: absolute;
+  inset: -2rem -1rem;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(90deg, rgba(233, 239, 243, 0.05) 0 1px, transparent 1px 46px),
+    repeating-linear-gradient(0deg, rgba(233, 239, 243, 0.035) 0 1px, transparent 1px 46px),
+    radial-gradient(60% 120% at 6% 50%, rgba(103, 203, 219, 0.42), transparent 58%),
+    radial-gradient(52% 120% at 92% 55%, rgba(201, 162, 74, 0.3), transparent 60%);
+  -webkit-mask-image: radial-gradient(78% 86% at 50% 50%, #000 42%, transparent 100%);
+  mask-image: radial-gradient(78% 86% at 50% 50%, #000 42%, transparent 100%);
+}
+
+.pane {
+  position: relative;
+  border: 1px solid var(--hair);
+  border-top-color: var(--hair-lit);
+  border-radius: var(--radius);
+  background: linear-gradient(
+    170deg,
+    rgba(233, 239, 243, 0.085),
+    rgba(233, 239, 243, 0.022) 45%,
+    rgba(10, 16, 23, 0.18)
+  );
+  -webkit-backdrop-filter: blur(9px) saturate(118%);
+  backdrop-filter: blur(9px) saturate(118%);
+  padding: var(--s4) var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  overflow: hidden;
+  transition: background 0.45s ease, border-color 0.45s ease;
+}
+
+/* light catching the leading edge */
+.pane::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: linear-gradient(180deg, transparent, var(--rim) 22%, var(--rim) 72%, transparent);
+  opacity: 0.5;
+}
+
+.pane kbd {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--rim);
+  background: none;
+}
+
+.pane p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.38;
+  color: rgba(233, 239, 243, 0.82);
+}
+
+.pane .etch {
+  margin-top: auto;
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  color: var(--etch);
+}
+
+/* the sixth pane: the only one with a handle */
+.pane.soft {
+  border-color: rgba(201, 162, 74, 0.42);
+  border-top-color: rgba(201, 162, 74, 0.6);
+  background: linear-gradient(
+    170deg,
+    rgba(201, 162, 74, 0.14),
+    rgba(201, 162, 74, 0.03) 50%,
+    rgba(10, 16, 23, 0.2)
+  );
+}
+
+.pane.soft kbd {
+  color: var(--brass);
+}
+
+.pane.soft::after {
+  background: linear-gradient(180deg, transparent, var(--brass) 22%, var(--brass) 72%, transparent);
+}
+
+.handle {
+  position: absolute;
+  right: 0.7rem;
+  top: 50%;
+  width: 10px;
+  height: 2.6rem;
+  margin-top: -1.3rem;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #8a6c25, var(--brass) 45%, #f0d593 60%, #8a6c25);
+  box-shadow: 0 0 16px rgba(201, 162, 74, 0.45);
+}
+
+/* a pane that refuses */
+.pane.turned {
+  background: linear-gradient(
+    170deg,
+    rgba(232, 139, 120, 0.2),
+    rgba(232, 139, 120, 0.05) 52%,
+    rgba(10, 16, 23, 0.22)
+  );
+  border-color: rgba(232, 139, 120, 0.5);
+}
+
+.pane.turned::after {
+  background: linear-gradient(180deg, transparent, var(--stop) 22%, var(--stop) 72%, transparent);
+  opacity: 0.85;
+}
+
+/* --- plain surfaces: everything that is not glass -------------------------- */
+
+.card {
+  border: 1px solid var(--hair);
+  border-top-color: var(--hair-lit);
+  border-radius: var(--radius);
+  background: rgba(22, 34, 46, 0.72);
+  padding: var(--s6);
+}
+
+.rule {
+  border: 0;
+  border-top: 1px solid var(--hair);
+  margin: var(--s12) 0;
+}
+
+/* --- controls -------------------------------------------------------------- */
+
+button,
+.button {
+  font: inherit;
+  font-weight: 500;
+  font-family: var(--sans);
+  border-radius: var(--radius);
+  border: 1px solid var(--hair-lit);
+  background: transparent;
+  color: var(--light);
+  padding: 0.62rem 1.05rem;
+  min-height: 2.5rem;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+button:hover:not(:disabled),
+.button:hover {
+  border-color: var(--light);
+  background: rgba(233, 239, 243, 0.07);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The one filled control on any screen is the one that moves money. The desk
+   keeps the same rule with its own green; here it is brass, because in this
+   hall brass is what a person's hand is on. */
+button.pay {
+  background: var(--brass);
+  border-color: var(--brass);
+  color: #15100a;
+  font-weight: 600;
+}
+
+button.pay:hover:not(:disabled) {
+  background: #dcb560;
+  border-color: #dcb560;
+}
+
+/* A Pay button with nothing to pay for is not filled brass.
+ *
+ * Two reasons, and they agree. The colour rule: brass means a person's hand
+ * is on this control, and a disabled control is one no hand can use. The
+ * floor: faded brass under near-black text measures 2.48:1, which is a label
+ * you cannot read -- and although WCAG exempts an inactive control, a button
+ * whose own words have gone is not a thing to ship because a rule allows it.
+ * So it empties out instead, and fills the moment the basket has something in
+ * it. */
+button.pay:disabled {
+  opacity: 1;
+  background: transparent;
+  border-color: var(--hair-lit);
+  color: var(--quiet);
+}
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--rim);
+  outline-offset: 3px;
+}
+
+label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+  color: var(--quiet);
+  margin-bottom: var(--s2);
+}
+
+input[type="text"],
+input[type="number"],
+textarea,
+select {
+  font: inherit;
+  width: 100%;
+  color: var(--light);
+  background: rgba(10, 16, 23, 0.5);
+  border: 1px solid var(--hair-lit);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.7rem;
+  min-height: 2.5rem;
+}
+
+textarea {
+  min-height: 7rem;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #6f8391;
+}
+
+/* the typed claim: the same face and size as the money it is asking for */
+.typed {
+  display: flex;
+  align-items: baseline;
+  gap: 0.12em;
+}
+
+.typed .cur {
+  font-weight: 600;
+  font-stretch: 88%;
+  font-size: clamp(2.2rem, 3.5vw, 3.3rem);
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+  color: var(--quiet);
+}
+
+.typed input {
+  font-family: var(--sans);
+  font-weight: 600;
+  font-stretch: 88%;
+  font-size: clamp(2.2rem, 3.5vw, 3.3rem);
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  width: 6.2ch;
+  min-height: 2.6rem;
+  color: var(--light);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid var(--brass);
+  border-radius: 0;
+  padding: 0 0.06em 0.1rem;
+  caret-color: var(--brass);
+}
+
+.typed input:focus {
+  outline: none;
+  border-bottom-color: var(--rim);
+}
+
+/* --- verdicts -------------------------------------------------------------- */
+
+.verdict {
+  font-size: 1.16rem;
+  line-height: 1.4;
+  max-width: 48ch;
+  margin: 0;
+}
+
+.verdict .tag {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  padding: 0.18em 0.5em;
+  margin-right: var(--s2);
+  white-space: nowrap;
+}
+
+.verdict strong {
+  font-weight: 600;
+}
+
+.verdict em {
+  font-style: normal;
+  display: block;
+  margin-top: var(--s2);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+  color: var(--quiet);
+}
+
+.verdict.ok {
+  color: var(--paid);
+}
+
+.verdict.held,
+.verdict.hard {
+  color: var(--stop);
+}
+
+/* --- the standing notice ---------------------------------------------------
+ *
+ * Not a banner and not dismissible. Somebody is about to be shown a real
+ * payment sheet; what it is has to be on the screen at that moment, in the
+ * page's own voice, and still there afterwards.
+ */
+
+.notice {
+  border-left: 2px solid var(--rim);
+  padding: var(--s2) 0 var(--s2) var(--s4);
+  color: var(--quiet);
+  font-size: 0.92rem;
+  max-width: 62ch;
+  margin: 0;
+}
+
+.notice b {
+  color: var(--light);
+  font-weight: 500;
+}
+
+/* --- footer ---------------------------------------------------------------- */
+
+footer {
+  margin-top: auto;
+  padding-top: var(--s8);
+  border-top: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--quiet);
+  display: flex;
+  gap: var(--s6);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+footer button {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  padding: 0.3rem 0.6rem;
+  min-height: 1.9rem;
+  margin-left: auto;
+}
+
+/* --- motion ----------------------------------------------------------------
+ *
+ * One signature: panes rise out of the floor and light their leading edge.
+ * Everything else is feedback on something the visitor did.
+ *
+ * `.still` on <html> turns all of it off, and the footer control sets it.
+ * Chrome on Linux reports `prefers-reduced-motion: reduce` whenever GNOME
+ * animations are off, which is the default on a slow laptop -- so the device
+ * decides first, and the visitor can overrule it either way.
+ */
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.still) .rise {
+    animation: rise 0.75s var(--ease) both;
+  }
+
+  html:not(.still) .hall .pane {
+    animation: rise 0.7s var(--ease) both;
+  }
+
+  html:not(.still) .hall .pane:nth-child(2) { animation-delay: 0.08s; }
+  html:not(.still) .hall .pane:nth-child(3) { animation-delay: 0.16s; }
+  html:not(.still) .hall .pane:nth-child(4) { animation-delay: 0.24s; }
+  html:not(.still) .hall .pane:nth-child(5) { animation-delay: 0.32s; }
+  html:not(.still) .hall .pane:nth-child(6) { animation-delay: 0.4s; }
+  html:not(.still) .hall .pane:nth-child(7) { animation-delay: 0.48s; }
+
+  html:not(.still) .reveal {
+    opacity: 0;
+    transform: translateY(18px);
+    transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+  }
+
+  html:not(.still) .reveal.seen {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+html.motion .rise,
+html.motion .hall .pane {
+  animation: rise 0.7s var(--ease) both;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Nothing may depend on motion to become readable: a `.reveal` that never
+   gets `.seen` -- no JavaScript, no IntersectionObserver -- is fully visible.
+   The rule above only applies inside the no-preference query. */
+
+/* --- layout helpers -------------------------------------------------------- */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.row {
+  display: flex;
+  gap: var(--s4);
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.spread {
+  display: flex;
+  gap: var(--s4);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- the hall's own layout -------------------------------------------------
+ *
+ * Six panes in a row with the claim at one end and the money at the other, so
+ * the distance between a claim and the money is the thing you see first. On a
+ * phone that row becomes a 2 x 3 grid and the typed claim moves *above* it,
+ * because on a phone you act first and read second.
+ */
+
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.72fr);
+  gap: var(--s12);
+  align-items: end;
+  margin: var(--s16) 0 var(--s8);
+}
+
+.hall {
+  display: grid;
+  grid-template-columns: auto repeat(6, minmax(0, 1fr)) auto;
+  gap: clamp(0.4rem, 0.9vw, 1rem);
+  align-items: stretch;
+  min-height: 15.5rem;
+  padding: var(--s4) 0;
+}
+
+.claim {
+  align-self: center;
+  width: 3.1rem;
+  display: grid;
+  justify-items: center;
+  gap: var(--s2);
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  color: var(--quiet);
+  text-align: center;
+}
+
+.claim i {
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--rim);
+  box-shadow: 0 0 0 5px rgba(103, 203, 219, 0.16), 0 0 26px 6px rgba(103, 203, 219, 0.55);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.still) .claim i {
+    animation: pulse 2.6s ease-in-out 0.9s infinite;
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.7;
+  }
+}
+
+.alcove {
+  align-self: stretch;
+  width: clamp(11rem, 18vw, 17rem);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: var(--s1);
+  padding-left: clamp(0.8rem, 1.6vw, 1.8rem);
+  border-left: 1px solid var(--hair);
+}
+
+.alcove .amount {
+  color: var(--light);
+  text-shadow: 0 0 34px rgba(103, 203, 219, 0.35);
+  margin: 0;
+}
+
+.alcove .label {
+  margin: 0;
+}
+
+.control {
+  margin-top: var(--s12);
+  display: grid;
+  grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
+  gap: var(--s12);
+  align-items: center;
+}
+
+.two-up {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--s6);
+}
+
+.two-up .card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.two-up .card p:last-child {
+  margin: auto 0 0;
+}
+
+.two-up .button {
+  display: inline-block;
+  text-decoration: none;
+}
+
+@media (max-width: 70rem) {
+  .top {
+    grid-template-columns: 1fr;
+    gap: var(--s6);
+    align-items: start;
+    margin: var(--s12) 0 var(--s6);
+  }
+
+  .hall {
+    grid-template-columns: auto repeat(3, minmax(0, 1fr));
+    grid-auto-rows: minmax(8.5rem, auto);
+  }
+
+  .alcove {
+    grid-column: 2 / -1;
+    width: auto;
+    border-left: 0;
+    border-top: 1px solid var(--hair);
+    padding: var(--s4) 0 0;
+  }
+
+  .control {
+    grid-template-columns: 1fr;
+    gap: var(--s6);
+  }
+}
+
+@media (max-width: 46rem) {
+  /* Recomposed for the phone: the claim comes first, then the panes. */
+  .page {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .top { order: 1; }
+  .control { order: 2; margin-top: var(--s8); }
+  .hall { order: 3; margin-top: var(--s6); }
+  .rule { order: 4; }
+  .two-up { order: 5; }
+  footer { order: 6; }
+}
+
+@media (max-width: 30rem) {
+  .page {
+    padding: var(--s6) 1.1rem var(--s8);
+  }
+
+  .hall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s2);
+    min-height: 0;
+  }
+
+  .claim {
+    grid-column: 1 / -1;
+    width: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    text-align: left;
+  }
+
+  .pane {
+    padding: var(--s3) var(--s3);
+  }
+
+  .pane p {
+    font-size: 0.76rem;
+  }
+
+  .handle {
+    right: 0.45rem;
+    height: 1.8rem;
+    margin-top: -0.9rem;
+  }
+
+  .alcove {
+    grid-column: 1 / -1;
+  }
+
+  footer button {
+    margin-left: 0;
+  }
+}
+
+/* --- the shop --------------------------------------------------------------
+ *
+ * No glass here. The shelf and the basket are a list and a bill, and a person
+ * is about to spend something on them -- even a sandbox something. Blurring a
+ * price is the one place where the concept would cost the visitor clarity,
+ * and the concept loses that argument every time.
+ */
+
+.shop-top {
+  display: grid;
+  gap: var(--s6);
+  margin: var(--s16) 0 0;
+  max-width: 72ch;
+}
+
+.step {
+  margin: var(--s12) 0 0;
+}
+
+.step-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s4);
+  margin-bottom: var(--s6);
+}
+
+.step-n {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  color: var(--rim);
+  border: 1px solid var(--hair-lit);
+  border-radius: var(--radius);
+  padding: 0.2rem 0.55rem;
+}
+
+.shop-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: var(--s8);
+  align-items: start;
+}
+
+/* the shelf */
+
+.shelf {
+  list-style: none;
+  margin: 0 0 var(--s6);
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: var(--s2);
+}
+
+.shelf-empty {
+  color: var(--quiet);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  grid-column: 1 / -1;
+}
+
+.shelf-item {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 var(--s2);
+  padding: var(--s3);
+  min-height: 4.4rem;
+  border-color: var(--hair);
+  align-content: start;
+}
+
+.shelf-what {
+  font-size: 0.88rem;
+  line-height: 1.3;
+}
+
+.shelf-price {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.shelf-sku {
+  grid-column: 1 / -1;
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  color: var(--quiet);
+  margin-top: var(--s1);
+}
+
+.custom summary {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  color: var(--quiet);
+  cursor: pointer;
+  padding: var(--s2) 0;
+  min-height: 2rem;
+}
+
+.custom summary:hover,
+.custom[open] summary {
+  color: var(--light);
+}
+
+.custom .stack {
+  padding: var(--s4) 0 0;
+  max-width: 26rem;
+}
+
+/* the basket */
+
+.basket-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  position: sticky;
+  top: var(--s4);
+}
+
+.basket {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.basket li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: var(--s3);
+  align-items: baseline;
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--hair);
+}
+
+.basket-empty {
+  display: block !important;
+  color: var(--quiet);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  border-bottom: 0 !important;
+}
+
+.basket-what {
+  font-size: 0.9rem;
+}
+
+.basket-price {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.basket-drop {
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  padding: 0.2rem 0.45rem;
+  min-height: 1.6rem;
+  color: var(--quiet);
+  border-color: transparent;
+}
+
+.basket-drop:hover {
+  color: var(--stop);
+  border-color: var(--stop);
+  background: transparent;
+}
+
+.basket-total {
+  border-top: 1px solid var(--hair-lit);
+  padding-top: var(--s4);
+  align-items: baseline;
+}
+
+.basket-total .label {
+  margin: 0;
+}
+
+.basket-total .amount {
+  margin: 0;
+  font-size: clamp(1.8rem, 2.6vw, 2.4rem);
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--quiet);
+}
+
+.said {
+  margin: 0;
+  min-height: 1.4rem;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--rim);
+}
+
+/* the receipt */
+
+.receipt dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 9rem 1fr;
+  gap: var(--s2) var(--s4);
+}
+
+.receipt dt {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  color: var(--quiet);
+}
+
+.receipt dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  word-break: break-word;
+}
+
+.step .row {
+  margin-top: var(--s6);
+  gap: var(--s3);
+}
+
+.step .button {
+  display: inline-block;
+  text-decoration: none;
+}
+
+@media (max-width: 62rem) {
+  .shop-grid {
+    grid-template-columns: 1fr;
+    gap: var(--s6);
+  }
+
+  .basket-card {
+    position: static;
+  }
+
+  .shop-top {
+    margin-top: var(--s12);
+  }
+}
+
+@media (max-width: 30rem) {
+  .receipt dl {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .receipt dd {
+    margin-bottom: var(--s3);
+  }
+
+  .step .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .step .button {
+    text-align: center;
+  }
+}
+
+/* --- where it goes ---------------------------------------------------------
+ *
+ * A rail with six panes hanging off it. The rail is the only thing on any of
+ * these pages that stands for the pipeline itself, and it fills as the rows
+ * appear rather than animating a token down a pipe: there is no token, and
+ * drawing one would be the page's one lie.
+ *
+ * Brass here marks a person's hand, as it does in the hall -- but in the hall
+ * it is a handle the visitor can pull and here it is the one stage a reviewer
+ * answers. The rule in this file's header is meant that way: brass is a human
+ * hand, whether the hand is the visitor's or the reviewer's.
+ */
+
+.flow-top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+  margin-top: var(--s16);
+  max-width: 54rem;
+}
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-width: 34rem;
+}
+
+.picker label {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+  color: var(--quiet);
+}
+
+.picker select {
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  color: var(--light);
+  background: rgba(22, 34, 46, 0.86);
+  border: 1px solid var(--hair-lit);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.7rem;
+  min-height: 2.5rem;
+  /* The one control on the page, so it is the one brass thing on it. */
+  border-bottom-color: var(--brass);
+}
+
+.picker select:disabled {
+  color: var(--quiet);
+  border-bottom-color: var(--hair-lit);
+}
+
+/* what went in */
+
+.wrote {
+  margin-top: var(--s12);
+  max-width: 54rem;
+  border-left: 2px solid var(--rim);
+}
+
+.wrote-body {
+  margin: 0;
+  /* The ticket is one field. Where the shop's form put a subject line, the
+     break is in the text itself -- so the text keeps its own breaks and the
+     page invents no structure the database does not hold. */
+  white-space: pre-line;
+  font-size: 1.12rem;
+  line-height: 1.5;
+  max-width: 46ch;
+}
+
+.wrote-meta {
+  margin: var(--s4) 0 0;
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  color: var(--etch);
+}
+
+/* the rail */
+
+.track {
+  margin: var(--s16) 0 var(--s24);
+  position: relative;
+  isolation: isolate;
+  /* The rail reads as a column, so it is kept to one. A pane stretched to
+     1440px puts its label and its value a screen apart, and the eye stops
+     pairing them. */
+  max-width: 62rem;
+}
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.step-row {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.step-rail {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+/* the rail itself, drawn between the dots rather than behind them */
+.step-rail::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: calc(-1 * var(--s4));
+  width: 1px;
+  background: var(--hair);
+}
+
+.step-row:last-child .step-rail::before {
+  bottom: 50%;
+}
+
+.step-row:first-child .step-rail::before {
+  top: 1.45rem;
+}
+
+.step-dot {
+  position: relative;
+  margin-top: 1.1rem;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--hair-lit);
+  background: var(--hall);
+}
+
+.step-row.ok .step-dot {
+  border-color: var(--paid);
+  background: var(--paid);
+}
+
+.step-row.bad .step-dot {
+  border-color: var(--stop);
+  background: var(--stop);
+}
+
+.step-row.runs .step-dot {
+  border-color: var(--rim);
+  background: var(--rim);
+}
+
+/* a stage that has finished has a lit rail below it: the rail fills downwards
+   exactly as far as the work has got */
+.step-row.ok .step-rail::before,
+.step-row.runs .step-rail::before {
+  background: linear-gradient(180deg, var(--rim), rgba(103, 203, 219, 0.18));
+}
+
+.step-pane {
+  gap: var(--s3);
+}
+
+.step-name {
+  text-transform: none;
+}
+
+.step-state {
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+  /* --etch for the same measured reason as the labels below: this sits at
+     the pane's lightest corner, where --quiet falls to 4.41:1. */
+  color: var(--etch);
+  white-space: nowrap;
+}
+
+.step-row.ok .step-state {
+  color: var(--paid);
+}
+
+.step-row.bad .step-state {
+  color: var(--stop);
+}
+
+.step-row.runs .step-state {
+  color: var(--rim);
+}
+
+.step-row.human .step-pane::after {
+  background: linear-gradient(180deg, transparent, var(--brass) 22%, var(--brass) 72%, transparent);
+}
+
+.step-row.human .step-name {
+  color: var(--brass);
+}
+
+.step-does {
+  max-width: 62ch;
+}
+
+/* what the stage wrote */
+
+.step-out {
+  margin: 0;
+  display: grid;
+  /* The value column is sized to its content, not to the pane, so a one-word
+     outcome does not sit alone at the end of a long row. */
+  grid-template-columns: minmax(8rem, max-content) minmax(0, max-content);
+  justify-content: start;
+  gap: var(--s1) var(--s6);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--hair);
+  font-size: 0.8rem;
+}
+
+.step-out dt {
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  /* --etch, not --quiet: on the pane's lightest gradient stop (#283941)
+     --quiet measures 4.41:1 and --etch 5.45:1, and these are the labels on
+     the amounts. Measured with the skill's contrast.py, not guessed. */
+  color: var(--etch);
+  padding-top: 0.22rem;
+}
+
+.step-out dd {
+  margin: 0;
+  color: var(--light);
+  overflow-wrap: anywhere;
+}
+
+.step-out dd.money {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--paid);
+}
+
+.step-took {
+  font-variant-numeric: tabular-nums;
+}
+
+/* An unfinished stage is dimmer, but never below the contrast floor: its text
+   is --quiet on the pane, not --light at half opacity. */
+.step-row.waits .step-pane {
+  background: linear-gradient(
+    170deg,
+    rgba(233, 239, 243, 0.045),
+    rgba(233, 239, 243, 0.012) 45%,
+    rgba(10, 16, 23, 0.18)
+  );
+}
+
+.step-row.waits .step-pane::after {
+  opacity: 0.18;
+}
+
+/* A waiting stage is dimmer by one measured step, not by opacity: --etch on
+   the waiting pane's own gradient, which still clears 4.5:1. Fading text to
+   signal "not yet" is how a state ends up unreadable. */
+.step-row.waits .step-does {
+  color: var(--etch);
+}
+
+@media (max-width: 40rem) {
+  .flow-top {
+    margin-top: var(--s12);
+  }
+
+  .step-row {
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+  }
+
+  .step-out {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .step-out dd {
+    margin-bottom: var(--s2);
+  }
+
+  .step-pane .spread {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s1);
+  }
+}
+
+/* The track's own motion, kept in the same shape as the hall's: the rows use
+   the same `rise`, staggered by the index the script sets on each row. There
+   is no separate travelling animation, because the only thing that moves in
+   the system is a row appearing. A stage that is running now breathes, and
+   that is the one loop on any of these pages -- it marks work in progress, so
+   it stops the moment the stage finishes. */
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.still) .steps .step-row {
+    animation: rise 0.6s var(--ease) both;
+    animation-delay: calc(var(--i, 0) * 0.07s);
+  }
+
+  html:not(.still) .step-row.runs .step-dot {
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+}
+
+html.motion .steps .step-row {
+  animation: rise 0.6s var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 0.07s);
+}
+
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(103, 203, 219, 0.5); }
+  50% { box-shadow: 0 0 0 6px rgba(103, 203, 219, 0); }
+}
+
+/* A shelf item the shop will not sell in one basket. Not hidden: the limit is
+   the point, so the thing it applies to stays on the shelf with the reason
+   next to it. */
+.shelf-item.shelf-over {
+  opacity: 1;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+.shelf-item.shelf-over .shelf-what,
+.shelf-item.shelf-over .shelf-price {
+  color: var(--quiet);
+}
+
+.shelf-item.shelf-over .shelf-sku {
+  color: var(--stop);
+}

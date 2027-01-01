@@ -63,6 +63,13 @@ profiles.local.toml
 # command anyone can re-run against their own database with the seed the
 # report prints, which is cheaper to check than a JSON dump of one sitting.
 !/reports/storefront.md
+
+# The showcase's report, for the same reason and one more: the README links to
+# it, and a README that links to a file git was told to ignore is a broken link
+# in the first thing anybody reads. Its screenshots are not here -- section 7
+# prints the one command that renders all three pages at five widths, and what
+# that command writes stays ignored below, like every other review's output.
+!/reports/showcase.md
 # The desk: what it looks like and why, with four screenshots. Three steps,
 # and all three are needed: un-ignore the directory, because git will not
 # descend into an excluded one to find a negated pattern inside it; re-ignore
@@ -102,8 +109,18 @@ profiles.local.toml
 frontend/node_modules/
 nivaranam/web/static/
 
+# The same, for the showcase's own build. `npm run build:showcase` writes the
+# three pages into the package that serves them, so they are build output in
+# exactly the same way -- and a fresh clone is told so by the page the shop
+# serves at its root when they are missing.
+nivaranam/storefront/static/
+
 # Step-2 direction sketches. The HTML is tracked and so is the comparison that
 # chose between them; what `verify.mjs` renders from them is not -- it is build
 # output of a review, the same reasoning as `.playwright-mcp/` above, and one
 # command in `design/directions/README.md` regenerates all of it.
 /design/directions/*/verify/
+
+# The same, for the three built pages. `reports/showcase.md` section 7 has the
+# command that regenerates these against a running server.
+/design/verify/

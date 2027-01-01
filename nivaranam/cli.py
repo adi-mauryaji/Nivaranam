@@ -40,7 +40,9 @@ from nivaranam.store.reviewers import (
 from nivaranam.policy.types import PolicyLimits
 from nivaranam.store.seed import SETS, RefusedToSeed, TicketSet, seed
 from nivaranam.store.stores import MONEY_MODES, RefusedToRegister, register
+from nivaranam.showcase import SHOWCASE_PREFIX, RefusedToShowcase, build_showcase
 from nivaranam.storefront import RefusedToSimulate, run as run_storefront
+from nivaranam.storefront.web import STATIC_DIR as SHOWCASE_STATIC
 from nivaranam.web.api import STATIC, create_app
 
 ENV_DATABASE_URL = "NIVARANAM_DATABASE_URL"
@@ -660,8 +662,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
     """Run the HTTP API.
 
     The address comes from the profile, and `bootstrap` refuses `local-free`
-    on anything but 127.0.0.1 -- this phase has no reviewer login and the
-    approval page releases refunds.
+    on anything but 127.0.0.1: the approval page releases refunds and there is
+    no TLS. There is a reviewer login now, which is a door and not a reason to
+    open the bind.
 
     Whether the desk is built is said here rather than discovered at `/desk`,
     because this is the moment someone is about to open it. The API runs
@@ -676,10 +679,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
         f"(profile {settings.profile}, money_mode {settings.money_mode.value})"
     )
     if (STATIC / "index.html").is_file():
-        print(f"desk            http://{settings.bind}:{args.port}/desk")
+        print(f"desk            http://{settings.bind}:{args.port}/desk", flush=True)
     else:
         print(
-            "desk            not built -- run `cd frontend && npm install && npm run build`"
+            "desk            not built -- run `cd frontend && npm install && npm run build`",
+            flush=True,
         )
     uvicorn.run(
         create_app(system),
@@ -687,6 +691,57 @@ def cmd_serve(args: argparse.Namespace) -> int:
         port=args.port,
         log_level="info",
     )
+    return 0
+
+
+def cmd_showcase(args: argparse.Namespace) -> int:
+    """Run the desk and the pretend shop on one port.
+
+    The same shape as `cmd_serve` and for the same reason: everything that can
+    refuse has already refused by the time uvicorn is handed an app.
+    `build()` resolves the profile and the bind, `build_showcase` refuses a
+    live key, a missing pair of credentials and a shop sharing the desk's
+    store, and `create_shop` refuses a store whose money is not `test` on the
+    first request rather than at import time.
+
+    The shop's store defaults to the desk's with `-shop` after it, because a
+    demonstration should not need two ids remembered -- and `build_showcase`
+    refuses the two being equal, so the default cannot quietly become one
+    store.
+    """
+    import uvicorn
+
+    system = build()
+    settings = system.settings
+    shop_tenant_id = args.shop_tenant or f"{settings.tenant_id}-shop"
+
+    try:
+        app = build_showcase(system, shop_tenant_id=shop_tenant_id)
+    except RefusedToShowcase as refusal:
+        print(f"refused: {refusal}", file=sys.stderr)
+        return 2
+
+    where = f"http://{settings.bind}:{args.port}"
+    lines = [
+        f"serving on {where} (profile {settings.profile}, "
+        f"money_mode {settings.money_mode.value})",
+        f"the hall        {where}{SHOWCASE_PREFIX}/",
+        f"the shop        {where}{SHOWCASE_PREFIX}/shop",
+        f"where it goes   {where}{SHOWCASE_PREFIX}/flow",
+        f"the desk        {where}/desk",
+        f"shop store      {shop_tenant_id} (test money, synthetic tickets)",
+    ]
+    if not (SHOWCASE_STATIC / "index.html").is_file():
+        lines.append(
+            "pages           not built -- run `cd frontend && npm install "
+            "&& npm run build:showcase`"
+        )
+    # Flushed, because uvicorn takes the thread on the next line and Python
+    # block-buffers stdout when it is a pipe rather than a terminal. Without
+    # this, `nivaranam showcase | tee run.log` prints the three addresses only
+    # when the server is stopped -- which is the one moment they are no use.
+    print("\n".join(lines), flush=True)
+    uvicorn.run(app, host=settings.bind, port=args.port, log_level="info")
     return 0
 
 
@@ -979,6 +1034,17 @@ def main(argv: list[str] | None = None) -> int:
     serve_parser = sub.add_parser("serve", help="run the HTTP API")
     serve_parser.add_argument("--port", type=int, default=8000)
     serve_parser.set_defaults(func=cmd_serve)
+
+    showcase_parser = sub.add_parser(
+        "showcase", help="run the desk and the pretend shop on one port"
+    )
+    showcase_parser.add_argument("--port", type=int, default=8000)
+    showcase_parser.add_argument(
+        "--shop-tenant",
+        default=None,
+        help="store the shop trades in; defaults to the desk's with -shop after it",
+    )
+    showcase_parser.set_defaults(func=cmd_showcase)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

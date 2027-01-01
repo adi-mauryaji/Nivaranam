@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nivaranam — refund and dispute agent</title>
+    <meta
+      name="description"
+      content="A refund agent that works inside money limits it cannot override. Eight rules; five of them nobody can waive."
+    />
+    <link rel="icon" href="./favicon.svg" />
+    <link rel="preload" href="../fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="../fonts/plexmono-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./hall.css" />
+  </head>
+  <body>
+    <main class="page">
+      <div class="masthead">
+        <b>NIVARANAM</b> refund &amp; dispute agent
+        <nav>
+          <a href="./" aria-current="page">the hall</a>
+          <a href="./shop">the shop</a>
+          <a href="./flow">where it goes</a>
+          <a href="/desk">the desk</a>
+        </nav>
+      </div>
+
+      <section class="top">
+        <h1 class="rise">
+          Five panes nobody can lift. <span class="soft">One with a handle.</span>
+        </h1>
+        <p class="lede rise">
+          A claim arrives on the left. The money sits on the right, visible the whole way.
+          Five hard rules are etched into glass the model cannot reach — and neither can
+          the reviewer. Only the sixth pane has a handle, and <b>a person holds it</b>.
+        </p>
+      </section>
+
+      <section class="hall" aria-labelledby="panes-heading">
+        <h2 id="panes-heading" class="visually-hidden">The rules between a claim and the money</h2>
+
+        <div class="claim">
+          <i aria-hidden="true"></i>
+          <span>claim</span>
+        </div>
+
+        <div class="pane">
+          <kbd>H1</kbd>
+          <p>The order belongs to this customer and this store.</p>
+          <span class="etch">hard</span>
+        </div>
+        <div class="pane" id="pane-h2">
+          <kbd>H2</kbd>
+          <p>The amount is computed from the records. It is never supplied.</p>
+          <span class="etch">hard</span>
+        </div>
+        <div class="pane" id="pane-h3">
+          <kbd>H3</kbd>
+          <p>Refunds on an order never exceed what was captured.</p>
+          <span class="etch">hard</span>
+        </div>
+        <div class="pane">
+          <kbd>H4</kbd>
+          <p>Each order line is refunded at most once.</p>
+          <span class="etch">hard</span>
+        </div>
+        <div class="pane">
+          <kbd>H5</kbd>
+          <p>An amount is non-zero only when the outcome is a refund.</p>
+          <span class="etch">hard · and in the database</span>
+        </div>
+        <div class="pane soft" id="pane-s1">
+          <kbd>S1</kbd>
+          <p>Small enough to pay without a person looking.</p>
+          <span class="etch">soft · waivable, on the record</span>
+          <span class="handle" aria-hidden="true"></span>
+        </div>
+
+        <div class="alcove">
+          <p class="label">THE MONEY</p>
+          <p class="amount" id="captured">₹4,980.00</p>
+          <p class="label" id="captured-note">an example &mdash; nothing bought here yet</p>
+        </div>
+      </section>
+
+      <section class="control">
+        <div>
+          <label for="claim">THE CLAIM · type an amount</label>
+          <div class="typed">
+            <span class="cur" aria-hidden="true">₹</span>
+            <input
+              id="claim"
+              type="text"
+              inputmode="numeric"
+              value="1,200"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="verdict"
+            />
+          </div>
+        </div>
+        <p class="verdict ok" id="verdict">
+          <span class="tag">GOES OUT</span>
+          <strong>₹1,200.00 is paid without a person.</strong>
+          <em>every pane clear</em>
+        </p>
+      </section>
+
+      <hr class="rule" />
+
+      <section class="two-up">
+        <article class="card reveal">
+          <h2>Buy something, then ask for it back</h2>
+          <p class="lede">
+            A pretend shop, a real Razorpay sandbox payment, and a complaint form. What you
+            write goes through the same front door a webhook would use.
+          </p>
+          <p><a class="button" href="./shop">Open the shop</a></p>
+        </article>
+        <article class="card reveal">
+          <h2>Watch where it goes</h2>
+          <p class="lede">
+            Six stages: gather, assess, decide, approve, refund, reply. Each one shows what
+            went in, what came out, and how long it took.
+          </p>
+          <p><a class="button" href="./flow">Follow a ticket</a></p>
+        </article>
+      </section>
+
+      <footer>
+        <span id="rules-line">8 rules · 5 of them hard</span>
+        <span>the model never gets a refund function</span>
+        <span>no live store, no real customer: zero, and it stays zero</span>
+        <button type="button" id="motion" aria-pressed="false">Motion: on</button>
+      </footer>
+    </main>
+
+    <script type="module" src="./hall.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Where it goes — Nivaranam</title>
+    <meta
+      name="description"
+      content="One ticket through six stages: gather, assess, decide, approve, refund, reply. What went in, what came out, and how long it took."
+    />
+    <link rel="icon" href="./favicon.svg" />
+    <link rel="preload" href="../fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="../fonts/plexmono-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./hall.css" />
+  </head>
+  <body>
+    <main class="page">
+      <div class="masthead">
+        <b>NIVARANAM</b> where it goes
+        <nav>
+          <a href="./">the hall</a>
+          <a href="./shop">the shop</a>
+          <a href="./flow" aria-current="page">where it goes</a>
+          <a href="/desk">the desk</a>
+        </nav>
+      </div>
+
+      <section class="flow-top">
+        <h1 class="rise">Six stages, and a receipt at every one.</h1>
+        <p class="lede rise">
+          A complaint is not handled in one step. It is gathered, assessed, decided,
+          sometimes put to a person, paid, and answered — each stage leaving behind what it
+          saw and what it wrote. Nothing below is a diagram: it is the rows, as they stand
+          right now.
+        </p>
+
+        <div class="picker">
+          <label for="pick">A TICKET FROM THE SHOP</label>
+          <select id="pick">
+            <option value="">Loading…</option>
+          </select>
+          <p class="said" id="flow-said" role="status"></p>
+        </div>
+      </section>
+
+      <!-- what went in -------------------------------------------------- -->
+      <section class="card wrote" id="wrote" hidden>
+        <p class="label">What went in &mdash; and the only thing the model reads</p>
+        <p class="wrote-body" id="wrote-body"></p>
+        <p class="mono wrote-meta" id="wrote-meta"></p>
+      </section>
+
+      <!-- the six -------------------------------------------------------- -->
+      <section class="track" id="track" aria-live="polite">
+        <p class="said">Pick a ticket, or raise one in <a href="./shop">the shop</a>.</p>
+      </section>
+
+      <noscript>
+        <p class="notice">
+          This page reads the stages as they stand, so it needs JavaScript. Nothing is lost
+          without it: the same rows are in PostgreSQL, one per stage in
+          <span class="mono">ticket_stage</span>, and the reviewer desk shows them for a
+          ticket that is waiting on a person.
+        </p>
+      </noscript>
+
+      <footer>
+        <span id="flow-foot">gather · assess · decide · approve · refund · reply</span>
+        <span>one process · one PostgreSQL · a laptop</span>
+        <button type="button" id="motion" aria-pressed="false">Motion: on</button>
+      </footer>
+    </main>
+
+    <template id="step-template">
+      <li class="step-row">
+        <div class="step-rail" aria-hidden="true"><i class="step-dot"></i></div>
+        <article class="pane step-pane">
+          <div class="spread">
+            <kbd class="step-name"></kbd>
+            <span class="step-state"></span>
+          </div>
+          <p class="step-does"></p>
+          <dl class="step-out"></dl>
+          <span class="etch step-took"></span>
+        </article>
+      </li>
+    </template>
+
+    <script type="module" src="./flow.ts"></script>
+  </body>
+</html>

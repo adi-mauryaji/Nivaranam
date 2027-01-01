@@ -13,15 +13,103 @@
  * are reading before they have read it, which is blueprint 11.2's problem
  * stated as a visual one.
  *
- * NO WEB FONTS, NO CDN, NO IMAGES. Phase 0's claim is that a seller runs this
+ * NO CDN AND NO IMAGES, STILL. Phase 0's claim is that a seller runs this
  * themselves on a laptop, and a page that needs the network to look right
- * does not honour that. Everything here is a system face or a border.
+ * does not honour that. The faces below are self-hosted inside the package
+ * that serves them, which is why this file now names three of them where it
+ * used to say "no web fonts": nothing here reaches outside the machine, and
+ * the rule that mattered was never "system faces only" but "no network".
+ *
+ * THE SAME FAMILY AS THE SHOWCASE, SEEN FROM THE OTHER SIDE. The showcase
+ * (`frontend/showcase/hall.css`) is the night hall -- dark, glass, a brass
+ * handle. This is the paper on the table under a lamp. They share their
+ * faces, their three colour meanings and their 2px cut, so a visitor who
+ * walks from one to the other is plainly in the same product; they do not
+ * share the glass, because the first rule in that file is that nothing
+ * behind dense tabular data is blurred, and this page is nothing but dense
+ * tabular data.
  *
  * The recurring structural device is a coloured left edge. A case sheet has a
  * brick one because every case in this queue is one where money was refused;
  * a claimed line has an ochre one; the model's summary has an ochre one. The
  * edge is never decoration -- if it has a colour, it is saying something.
  */
+
+/* --- faces -----------------------------------------------------------------
+ *
+ * The same files the showcase loads, from the same folder, so the two builds
+ * share one copy on disk and a visitor sees one set of shapes. Split
+ * latin / latin-ext with the ranges the upstream subsets were cut to: U+20B9,
+ * the rupee sign, is in latin-ext, and every amount on this page has one.
+ */
+
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("../fonts/archivo-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("../fonts/archivo-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4,
+    U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/newsreader-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/newsreader-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4,
+    U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Plex Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("../fonts/plexmono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Plex Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("../fonts/plexmono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4,
+    U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
 
 :root {
   color-scheme: light dark;
@@ -33,16 +121,25 @@
   --hairline: #e3e6e2;
   --rule: #c6ccc6;
 
+  /* Three colours, one meaning each -- and the same three the showcase uses,
+     darkened for paper. `--claim` is the showcase's brass: the colour of a
+     thing a person's hand is on, which is exactly what a claimed line and a
+     waived soft rule are. Contrast against --sheet measured with the skill's
+     contrast.py; all three clear 4.5:1. */
   --stop: #8c2f23;
-  --claim: #7a5b2e;
+  --claim: #6d5120;
   --paid: #1f5d4c;
 
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --sans: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --serif: "Newsreader", Georgia, "Iowan Old Style", "Times New Roman", serif;
   /* Mono is only for codes that are grepped and for CSV headers that are
      typed. Both are literal strings someone copies, so the face is carrying
      information rather than styling a label. */
-  --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, monospace;
+  --mono: "Plex Mono", ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, monospace;
+
+  /* The showcase cuts its glass rather than moulding it. The same 2px here,
+     so a panel edge on one side of the product matches the other. */
+  --radius: 2px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -54,9 +151,11 @@
     --hairline: #223135;
     --rule: #2b3b40;
 
-    --stop: #e58a7a;
-    --claim: #cda366;
-    --paid: #62bfa0;
+    /* Dark mode takes the showcase's own values, unchanged: this is the
+       night hall's palette, and on a dark desk it should be the same light. */
+    --stop: #e88b78;
+    --claim: #c9a24a;
+    --paid: #5fc39f;
   }
 }
 
@@ -94,10 +193,17 @@ a { color: inherit; }
   border-bottom: 1px solid var(--rule);
 }
 
+/* The one place the two halves of the product are deliberately identical.
+   The showcase's masthead sets the name in mono, letterspaced, at this size;
+   so does this. It is the first thing the eye lands on in either, and making
+   it the same is most of what "one product" means to somebody who has just
+   walked from one to the other. */
 .wordmark {
-  font-size: 1.05rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   margin: 0;
 }
 
@@ -164,7 +270,7 @@ a { color: inherit; }
   background: var(--sheet);
   border: 1px solid var(--hairline);
   border-left: 3px solid var(--rule);
-  border-radius: 2px;
+  border-radius: var(--radius);
   padding: 1.6rem 1.6rem 1.4rem;
   margin: 2.25rem 0;
   max-width: 28rem;
@@ -202,7 +308,7 @@ a { color: inherit; }
   color: var(--ink);
   background: var(--paper);
   border: 1px solid var(--rule);
-  border-radius: 2px;
+  border-radius: var(--radius);
 }
 
 .door input:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
@@ -286,7 +392,7 @@ a { color: inherit; }
   background: var(--sheet);
   border: 1px solid var(--hairline);
   border-left: 3px solid var(--paid);
-  border-radius: 2px;
+  border-radius: var(--radius);
   font-size: 0.9rem;
 }
 
@@ -295,7 +401,7 @@ a { color: inherit; }
 .empty {
   background: var(--sheet);
   border: 1px solid var(--hairline);
-  border-radius: 2px;
+  border-radius: var(--radius);
   padding: 2rem 1.75rem;
 }
 
@@ -309,7 +415,7 @@ a { color: inherit; }
   background: var(--sheet);
   border: 1px solid var(--hairline);
   border-left: 4px solid var(--stop);
-  border-radius: 2px;
+  border-radius: var(--radius);
   padding: 1.35rem 1.6rem 1.6rem;
   margin-bottom: 1.5rem;
 }
@@ -506,7 +612,7 @@ h3.part {
   color: var(--ink);
   background: var(--paper);
   border: 1px solid var(--rule);
-  border-radius: 2px;
+  border-radius: var(--radius);
 }
 
 .buttons { display: flex; gap: 0.6rem; align-items: center; margin-top: 0.3rem; }
@@ -515,7 +621,7 @@ button {
   font: inherit;
   font-weight: 600;
   padding: 0.45rem 0.95rem;
-  border-radius: 2px;
+  border-radius: var(--radius);
   cursor: pointer;
 }
 
@@ -576,7 +682,7 @@ button[disabled] { cursor: progress; opacity: 0.55; }
 .panel {
   background: var(--sheet);
   border: 1px solid var(--hairline);
-  border-radius: 2px;
+  border-radius: var(--radius);
   padding: 1.35rem 1.6rem 1.6rem;
   margin-bottom: 1.5rem;
 }
@@ -588,7 +694,7 @@ textarea {
   color: var(--ink);
   background: var(--paper);
   border: 1px solid var(--rule);
-  border-radius: 2px;
+  border-radius: var(--radius);
   padding: 0.7rem 0.8rem;
   resize: vertical;
 }

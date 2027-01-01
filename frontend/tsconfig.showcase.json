@@ -1,0 +1,19 @@
+{
+  /* The showcase is checked on its own.
+   *
+   * It shares no code with the desk: no React, no JSX, no shared module. The
+   * desk's config exists to type a data app that decides what a reviewer is
+   * told about money; this one types three pages that read an API. Folding
+   * them into one `include` would make a change to either one's options a
+   * change to both, and the desk's options are argued in its own comments.
+   *
+   * Everything strict is kept, for the same reason it is kept there: these
+   * pages print amounts. */
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "jsx": "preserve",
+    "types": []
+  },
+  "include": ["showcase"],
+  "exclude": []
+}

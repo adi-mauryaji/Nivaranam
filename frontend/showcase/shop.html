@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The shop — Nivaranam</title>
+    <meta
+      name="description"
+      content="A pretend shop with a real sandbox payment. Buy something, then ask for your money back and watch the agent decide."
+    />
+    <link rel="icon" href="./favicon.svg" />
+    <link rel="preload" href="../fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="../fonts/plexmono-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./hall.css" />
+  </head>
+  <body>
+    <main class="page">
+      <div class="masthead">
+        <b>NIVARANAM</b> the shop
+        <nav>
+          <a href="./">the hall</a>
+          <a href="./shop" aria-current="page">the shop</a>
+          <a href="./flow">where it goes</a>
+          <a href="/desk">the desk</a>
+        </nav>
+      </div>
+
+      <section class="shop-top">
+        <h1 class="rise">Buy something, then ask for it back.</h1>
+        <p class="lede rise">
+          The goods are invented and the money is a sandbox, but everything after the
+          payment is the real thing: your complaint goes through the same front door a
+          webhook would use, and the agent decides it under the store's own rules.
+        </p>
+        <p class="notice rise">
+          <b>Razorpay test mode.</b> No card is charged and no card is stored. Use the test
+          card <span class="mono">4111 1111 1111 1111</span>, any future expiry, any CVV &mdash;
+          or the test UPI id <span class="mono">success@razorpay</span>. Nothing on this
+          page moves real money, and this store has never had a real customer.
+        </p>
+        <p class="notice rise">
+          <b>The payment sheet is Razorpay's, not ours.</b> It opens on their own form and
+          asks for a mobile number before it will show the payment methods. Whatever you
+          type there goes to Razorpay's sandbox; this shop never sees it, never stores it,
+          and keeps nothing about you but a cookie holding a made-up customer reference.
+        </p>
+      </section>
+
+      <hr class="rule" />
+
+      <!-- 1. the counter ------------------------------------------------- -->
+      <section class="step" id="step-buy" aria-labelledby="buy-heading">
+        <div class="step-head">
+          <span class="step-n" aria-hidden="true">1</span>
+          <h2 id="buy-heading">What did you buy?</h2>
+        </div>
+
+        <div class="shop-grid">
+          <div>
+            <p class="label" id="shelf-label">THE SHELF &middot; click to add</p>
+            <ul class="shelf" id="shelf">
+              <li class="shelf-empty">Loading the shelf…</li>
+            </ul>
+
+            <details class="custom">
+              <summary>Or something the shop does not stock</summary>
+              <div class="stack">
+                <div>
+                  <label for="custom-what">WHAT IT WAS</label>
+                  <input
+                    id="custom-what"
+                    type="text"
+                    maxlength="80"
+                    placeholder="Hand-knotted wool rug"
+                    autocomplete="off"
+                  />
+                </div>
+                <div>
+                  <label for="custom-price">WHAT YOU PAID, IN RUPEES</label>
+                  <input
+                    id="custom-price"
+                    type="text"
+                    inputmode="numeric"
+                    placeholder="2499"
+                    autocomplete="off"
+                  />
+                </div>
+                <div>
+                  <button type="button" id="custom-add">Add it to the basket</button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="card basket-card">
+            <p class="label">THE BASKET</p>
+            <ul class="basket" id="basket">
+              <li class="basket-empty">Nothing in it yet.</li>
+            </ul>
+
+            <div class="spread basket-total">
+              <span class="label">TOTAL</span>
+              <span class="amount" id="total">₹0.00</span>
+            </div>
+
+            <div>
+              <label for="happened">AND THEN WHAT HAPPENED TO IT?</label>
+              <select id="happened">
+                <option value="delivered">It was delivered</option>
+                <option value="never_arrived">It never arrived</option>
+                <option value="cancelled">I cancelled it before dispatch</option>
+                <option value="returned">I sent it back</option>
+              </select>
+            </div>
+            <p class="hint">
+              It is a pretend shop, so you pick the story. The order book is written to
+              agree with it — an order that says “delivered” with no delivery event would
+              make the rules read differently from one with it.
+            </p>
+
+            <button type="button" class="pay" id="pay" disabled>Pay ₹0.00</button>
+            <p class="said" id="buy-said" role="status"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. the complaint ------------------------------------------------ -->
+      <section class="step" id="step-complain" hidden aria-labelledby="complain-heading">
+        <div class="step-head">
+          <span class="step-n" aria-hidden="true">2</span>
+          <h2 id="complain-heading">Now ask for your money back.</h2>
+        </div>
+
+        <div class="shop-grid">
+          <div class="card receipt" id="receipt">
+            <p class="label">WHAT THE SHOP NOW HAS ON RECORD</p>
+            <dl id="receipt-body"></dl>
+          </div>
+
+          <div class="card">
+            <div class="stack">
+              <div>
+                <label for="subject">SUBJECT</label>
+                <input
+                  id="subject"
+                  type="text"
+                  maxlength="200"
+                  placeholder="The lamp arrived broken"
+                  autocomplete="off"
+                />
+              </div>
+              <div>
+                <label for="body">WHAT HAPPENED, IN YOUR WORDS</label>
+                <textarea
+                  id="body"
+                  maxlength="4000"
+                  placeholder="It was in two pieces in the box. I would like a refund."
+                ></textarea>
+              </div>
+              <p class="hint">
+                Write it however you like. Nothing here tells the agent what the answer is:
+                it reads the words, says which claim type and which lines, and pure Python
+                does the rest.
+              </p>
+              <div>
+                <button type="button" id="complain">Send the complaint</button>
+              </div>
+              <p class="said" id="complain-said" role="status"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. where it went ------------------------------------------------ -->
+      <section class="step" id="step-done" hidden aria-labelledby="done-heading">
+        <div class="step-head">
+          <span class="step-n" aria-hidden="true">3</span>
+          <h2 id="done-heading">It is in the queue.</h2>
+        </div>
+        <div class="card">
+          <p class="verdict ok">
+            <span class="tag">RAISED</span>
+            <strong id="done-line">Ticket is waiting.</strong>
+            <em id="done-note"></em>
+          </p>
+          <p class="row">
+            <a class="button" id="done-flow" href="./flow">Follow it through the six stages</a>
+            <a class="button" href="/desk">Open the reviewer desk</a>
+            <button type="button" id="again">Buy something else</button>
+          </p>
+        </div>
+      </section>
+
+      <footer>
+        <span>test money · synthetic tickets</span>
+        <span>the model never gets a refund function</span>
+        <span>no live store, no real customer: zero, and it stays zero</span>
+        <button type="button" id="motion" aria-pressed="false">Motion: on</button>
+      </footer>
+    </main>
+
+    <script type="module" src="./shop.ts"></script>
+  </body>
+</html>

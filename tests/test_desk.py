@@ -742,3 +742,25 @@ def test_the_dev_proxy_knows_every_path_the_client_sends_to() -> None:
     missing = asked - proxied
     assert not missing, f"the client sends to {sorted(missing)} and the dev proxy does not forward it"
     assert "send<" in client, "api.ts no longer looks like the client this reads"
+
+
+def test_the_desk_document_is_never_cached(client: TestClient) -> None:
+    """A browser holding yesterday's `index.html` asks for a stylesheet that
+    no longer exists.
+
+    Vite fingerprints every asset, so a new build changes their names and the
+    old document points at files that have been deleted. The page then loads
+    unstyled, with no error anywhere that says why -- which is what happened
+    while this was being written, and cost twenty minutes of looking at a
+    stylesheet that was correct on disk.
+
+    The assets themselves are the opposite case: their names already carry
+    their content, so they are safe to cache and nothing here touches them.
+    """
+    page = client.get("/desk")
+
+    assert page.status_code == 200
+    assert page.headers.get("cache-control") == "no-store"
+    # The same document is served at every desk address, so the same rule has
+    # to hold there or a reload on a view gets the stale copy instead.
+    assert client.get("/desk/import").headers.get("cache-control") == "no-store"

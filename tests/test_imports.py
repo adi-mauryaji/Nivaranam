@@ -77,8 +77,7 @@ ALLOWED: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     ),
     # The traffic generator. It writes the merchant's own records and puts
     # tickets through the same front door a webhook would, so it needs
-    # `store` and nothing else -- no third-party distribution at all, because
-    # the connection type it is handed is ours.
+    # `store` and nothing else from us.
     #
     # The rule that matters here is the one this row states by omission: no
     # other package names `storefront` in its own set, so nothing in the
@@ -86,9 +85,32 @@ ALLOWED: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     # generator could be shown passing tickets it had arranged to pass, and
     # then none of the reports mean anything. The dependency has to run one
     # way, and this table is where that is enforced rather than remembered.
+    #
+    # Three widenings, recorded here rather than left silent, all of them for
+    # the showcase shop -- the surface a stranger touches in a demonstration.
+    #
+    # `httpx`, because a visitor pays through Razorpay's sandbox before the
+    # shop books anything, and `storefront/till.py` is what talks to the
+    # provider. It is not a second HTTP client in the sense ADR-064 forbids:
+    # it is the same distribution `adapters/` already uses. It also cannot
+    # reach the refund gateway, because this row still has no `adapters` and
+    # no `ports`. Money goes out through one file and comes in through
+    # another, and neither can see the other.
+    #
+    # `fastapi` and `pydantic`, because `storefront/web.py` serves that shop.
+    # Serving it from `web/` was the obvious alternative and is the one thing
+    # this table forbids outright: `web/` has no `storefront` in its set, and
+    # putting one there would let the system reach its own traffic generator.
+    # So the shop serves itself from inside the package it belongs to, and a
+    # composition root mounts both apps on one port -- which is what
+    # `cli.py`, already importing `run_storefront`, has always done.
+    #
+    # Note what this row still does not allow, and must not: nothing from
+    # `policy`, `pipeline` or `adapters`. The shop can take a payment and
+    # raise a ticket. It cannot decide anything about one.
     "storefront": (
         frozenset({"store"}),
-        frozenset(),
+        frozenset({"fastapi", "httpx", "pydantic"}),
     ),
 }
 

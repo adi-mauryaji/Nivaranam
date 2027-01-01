@@ -768,11 +768,22 @@ def create_app(system: Any) -> FastAPI:
         Not a 404 and not a traceback. Someone who has just cloned this and
         run `nivaranam serve` has done nothing wrong, and "the desk has not
         been built yet" is a sentence they can act on.
+
+        `no-store` on the document and nothing on `/assets`, and the asymmetry
+        is the point. Vite fingerprints every asset, so their names already
+        carry their content and a browser may keep them forever. The document
+        is the one file whose name never changes, and a cached copy of it
+        names a stylesheet the next build deleted -- which loads as an
+        unstyled desk with no error anywhere saying why. That happened while
+        this line was being written: Chrome held an `index.html` pointing at
+        `index-Bndy8ZEl.css` while the package on disk had `index-D3zKNt_m`.
         """
         index = STATIC / "index.html"
         if not index.is_file():
             return HTMLResponse(_NO_BUNDLE, status_code=503)
-        return FileResponse(index, media_type="text/html")
+        return FileResponse(
+            index, media_type="text/html", headers={"Cache-Control": "no-store"}
+        )
 
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:

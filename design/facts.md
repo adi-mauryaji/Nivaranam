@@ -33,7 +33,7 @@ built pages against this file.
 | M13 reviewer time | Median **27.5 s** over one sitting of 11 cases by one reviewer. It is a floor, not a staffing figure; staffing assumes 40 s. |
 | M14 live stores | **0. There is no live store and no real customer.** Must stay 0. |
 | Razorpay | 3 refunds through the **sandbox**; Razorpay's records agree with ours to the paisa. |
-| Tests | 1096 tests, pyright clean. |
+| Tests | 1164 tests, pyright clean (1096 before the showcase). |
 | Frontend cost | 22 top-level npm packages, 86 MB, `npm audit` clean, Rs 0. |
 
 ## Things that must never appear

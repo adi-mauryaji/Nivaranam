@@ -90,6 +90,7 @@ def book(
     items: tuple[Item, ...],
     placed_at: datetime,
     outcome: Outcome,
+    payment_ref: str | None = None,
 ) -> Booked:
     """Write one order, its lines, its captured payment and its shipment events.
 
@@ -102,6 +103,12 @@ def book(
     cancelled before dispatch is exactly what a `cancelled_not_refunded` claim
     is about, and an order book where cancelling un-captures the payment could
     never produce that case.
+
+    `payment_ref` is the store's own id for the payment, and it defaults to one
+    derived from the order reference, which is all a generated order can have.
+    The showcase shop passes the provider's id instead, because that is the
+    field a refund is aimed at: `adapters/razorpay.py` puts it straight into
+    the URL path. An invented reference there is a refund with nowhere to go.
     """
     status, events = _SHAPE[outcome]
     cancelled_before_dispatch = outcome == "cancelled"
@@ -149,7 +156,13 @@ def book(
                 "insert into shop.payments (tenant_id, order_ref, payment_ref, "
                 "amount_paise, captured, captured_at) values (%s, %s, %s, %s, true, %s) "
                 "on conflict (tenant_id, payment_ref) do nothing",
-                (tenant_id, order_ref, f"PAY-{order_ref}", total, placed_at),
+                (
+                    tenant_id,
+                    order_ref,
+                    payment_ref or f"PAY-{order_ref}",
+                    total,
+                    placed_at,
+                ),
             )
 
             for kind, after_days in events:
